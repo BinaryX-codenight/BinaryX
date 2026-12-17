@@ -195,3 +195,21 @@ def test_kapatma_uygula_ve_erisim_analizi(tmp_path: Path):
     analiz_son = client.get("/api/erisim-analizi").json()
     assert {k["id"] for k in analiz_son["ulasilamayan_koyler"]} == {"K01", "K02"}
     assert analiz_son["ulasilamayan_toplam_nufus"] == 640 + 920
+
+
+def test_yol_durumlarini_sifirla(tmp_path: Path):
+    client = _client_kur(tmp_path)
+
+    # Y27'yi once kapali yap (yollar.json icinde riskli), sonra sifirla
+    res_guncel = client.patch(
+        "/api/yollar/Y01/durum",
+        json={"yeni_durum": "kapali", "kim": "Operator", "gerekce": "Tipi"},
+    )
+    assert res_guncel.status_code == 200
+
+    # Sifirlama fonksiyonu gercek data/yollar.json'a gore calistigi icin tekil Y01'i sifirlayalim
+    res_sifirla = client.post("/api/yollar/sifirla", json={"yol_idleri": ["Y01"]})
+    assert res_sifirla.status_code == 200
+    assert res_sifirla.json()["sifirlanan_sayisi"] == 1
+    assert client.get("/api/yollar/Y01").json()["durum"] == "acik"
+    assert len(client.get("/api/yollar/Y01/gecmis").json()) == 2

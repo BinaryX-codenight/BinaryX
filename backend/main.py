@@ -10,7 +10,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.db import DATA_DIR, DEFAULT_DB_PATH, apply_closure_list, get_connection, import_json_data, init_db
+from backend.db import (
+    DATA_DIR,
+    DEFAULT_DB_PATH,
+    apply_closure_list,
+    get_connection,
+    import_json_data,
+    init_db,
+    reset_road_statuses,
+)
 from backend.models import (
     GECERLI_DURUMLAR,
     GECERLI_SIRALAMA_ALANLARI,
@@ -101,6 +109,30 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
             zaman_iso=datetime.now(timezone.utc).isoformat(),
         )
         return sonuc
+
+    @app.post("/api/yollar/sifirla")
+    def yol_durumlarini_sifirla(istek: Optional[dict] = Body(default=None)):
+        """Degistirilmis yol durumlarini yollar.json'daki baslangic durumlarina geri alir."""
+        istek = istek or {}
+        yol_idleri = istek.get("yol_idleri")
+        if yol_idleri is not None and not isinstance(yol_idleri, list):
+            raise HTTPException(status_code=400, detail="'yol_idleri' liste olmalidir.")
+
+        kim = str(istek.get("kim") or "Operatör").strip()
+        gerekce = str(istek.get("gerekce") or "Başlangıç yol durumuna sıfırlandı").strip()
+        if not kim or not gerekce:
+            raise HTTPException(status_code=400, detail="'kim' ve 'gerekce' alanlari bos olamaz.")
+
+        try:
+            return reset_road_statuses(
+                db_path=db_path,
+                yol_idleri=yol_idleri,
+                kim=kim,
+                gerekce=gerekce,
+                zaman_iso=datetime.now(timezone.utc).isoformat(),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @app.get("/api/erisim-analizi")
     def hastane_erisim_analizi():

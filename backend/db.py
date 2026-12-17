@@ -197,3 +197,46 @@ def apply_closure_list(
         "bulunamayanlar": bulunamayanlar,
         "kaynak": kaynak,
     }
+
+
+def reset_road_statuses(
+    db_path: Path = DEFAULT_DB_PATH,
+    yollar_path: Path = DATA_DIR / "yollar.json",
+    yol_idleri: list[str] | None = None,
+    kim: str = "Sistem",
+    gerekce: str = "Baslangic yol durumuna sifirlandi",
+    zaman_iso: str = "",
+) -> dict:
+    """Yol durumlarini yollar.json icindeki baslangic degerlerine geri dondurur ve gecmise yazar."""
+    if not yollar_path.exists():
+        raise FileNotFoundError("yollar.json bulunamadi.")
+
+    yol_data = json.loads(yollar_path.read_text(encoding="utf-8"))
+    yol_listesi = yol_data if isinstance(yol_data, list) else yol_data.get("yollar", [])
+    varsayilan_durumlar = {y["id"]: y["durum"] for y in yol_listesi}
+
+    hedef_set = set(yol_idleri) if yol_idleri is not None else None
+    sifirlananlar = []
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute("SELECT id, durum FROM yollar ORDER BY id ASC").fetchall()
+        for row in rows:
+            yol_id = row["id"]
+            if hedef_set is not None and yol_id not in hedef_set:
+                continue
+            varsayilan = varsayilan_durumlar.get(yol_id)
+            if not varsayilan or row["durum"] == varsayilan:
+                continue
+
+            eski_durum = row["durum"]
+            conn.execute("UPDATE yollar SET durum = ? WHERE id = ?", (varsayilan, yol_id))
+            conn.execute(
+                """
+                INSERT INTO yol_durum_gecmisi (yol_id, kim, ne_zaman, eski_durum, yeni_durum, gerekce)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (yol_id, kim, zaman_iso, eski_durum, varsayilan, gerekce),
+            )
+            sifirlananlar.append({"id": yol_id, "eski_durum": eski_durum, "yeni_durum": varsayilan})
+
+    return {"sifirlananlar": sifirlananlar, "sifirlanan_sayisi": len(sifirlananlar)}

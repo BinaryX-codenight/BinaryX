@@ -657,7 +657,10 @@ async function yolSec(id) {
           <label>Gerekçe</label>
           <input id="inp-gerekce" type="text" placeholder="Örn: Yoğun tipi ve buzlanma" required />
         </div>
-        <button type="submit" class="ana">Durumu Kaydet</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="ana">Durumu Kaydet</button>
+          <button type="button" onclick="tekYolSifirla('${yol.id}')">Varsayılana Sıfırla</button>
+        </div>
       </form>
       <div>
         <div class="alt-baslik">Değişiklik Geçmişi (${yol.gecmis.length})</div>
@@ -685,6 +688,28 @@ async function durumKaydet(event, yolId) {
       throw new Error(data.detail || "Güncelleme başarısız");
     }
     toastGoster(`${yolId} durumu '${yeni_durum}' olarak güncellendi.`);
+    await tumVeriyiTazele();
+    await yolSec(yolId);
+  } catch (err) {
+    toastGoster(err.message, true);
+  }
+}
+
+// Tek bir yolun durumunu yollar.json icindeki baslangic durumuna dondurur
+async function tekYolSifirla(yolId) {
+  try {
+    const res = await fetch("/api/yollar/sifirla", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ yol_idleri: [yolId], kim: "Operatör", gerekce: "Tekil yol varsayılan duruma sıfırlandı" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Sıfırlama başarısız");
+    toastGoster(
+      data.sifirlanan_sayisi
+        ? `${yolId} başlangıç durumuna sıfırlandı.`
+        : `${yolId} zaten başlangıç durumunda.`
+    );
     await tumVeriyiTazele();
     await yolSec(yolId);
   } catch (err) {
@@ -739,6 +764,22 @@ document.getElementById("btn-kapatma-uygula").addEventListener("click", async ()
   }
 });
 
+document.getElementById("btn-durum-sifirla").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/yollar/sifirla", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Sıfırlama başarısız");
+    toastGoster(
+      data.sifirlanan_sayisi
+        ? `${data.sifirlanan_sayisi} yol başlangıç durumuna sıfırlandı.`
+        : "Tüm yollar zaten başlangıç durumunda."
+    );
+    await tumVeriyiTazele();
+  } catch (err) {
+    toastGoster(err.message, true);
+  }
+});
+
 document.getElementById("btn-ice-aktar").addEventListener("click", async () => {
   try {
     const res = await fetch("/api/ice-aktar", { method: "POST" });
@@ -758,6 +799,7 @@ document.getElementById("btn-ice-aktar").addEventListener("click", async () => {
 window.yerlesimSec = yerlesimSec;
 window.yolSec = yolSec;
 window.durumKaydet = durumKaydet;
+window.tekYolSifirla = tekYolSifirla;
 
 // 2D / 3D uydu gorunum ve otomatik odaklama dugmeleri
 document.getElementById("btn-2d").addEventListener("click", () => gorunumDegistir("2d"));
