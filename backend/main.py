@@ -36,6 +36,7 @@ def _row_to_yerlesim(row) -> dict:
 def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> FastAPI:
     """FastAPI uygulamasini olusturur ve tum REST endpoint'lerini baglar."""
 
+    # Uygulama olusturulurken tablolar kurulur ve data/ altindaki JSON dosyalari ice aktarilir
     init_db(db_path)
     if auto_import:
         import_json_data(db_path)
@@ -54,6 +55,7 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
         lifespan=lifespan,
     )
 
+    # FastAPI normalde hatali isteklerde 422 doner; ister 1.7 icin bunu 400 Bad Request'e ceviriyoruz
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(_request: Request, exc: RequestValidationError):
         return JSONResponse(
@@ -100,6 +102,7 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
             sql += " WHERE LOWER(ilce) = LOWER(?)"
             params.append(ilce.strip())
 
+        # Ilce merkezlerinde nufus alani null oldugu icin siralamada koylerden sonra gelmesini sagliyoruz
         yon_sql = "ASC" if yon_temiz == "asc" else "DESC"
         if sirala == "nufus":
             sql += f" ORDER BY (nufus IS NULL) ASC, nufus {yon_sql}, ad ASC"
@@ -117,11 +120,13 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
             if not row:
                 raise HTTPException(status_code=404, detail=f"Yerlesim bulunamadi: {yerlesim_id}")
 
+            # Yollar cift yonlu oldugu icin yerlesimin baslangic veya bitis oldugu tum baglantilar cekilir
             yollar = conn.execute(
                 "SELECT * FROM yollar WHERE baslangic = ? OR bitis = ? ORDER BY id ASC",
                 (yerlesim_id, yerlesim_id),
             ).fetchall()
 
+            # Her bagli yolun diger ucundaki komsu yerlesim ID'si bulunur
             komsu_idleri = [y["bitis"] if y["baslangic"] == yerlesim_id else y["baslangic"] for y in yollar]
             komsu_haritasi = {}
             if komsu_idleri:
@@ -228,6 +233,7 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
             eski_durum = mevcut["durum"]
             ne_zaman = datetime.now(timezone.utc).isoformat()
 
+            # Ayni veritabani islemi icinde hem yol durumu guncellenir hem gecmise satir eklenir
             conn.execute("UPDATE yollar SET durum = ? WHERE id = ?", (yeni_durum, yol_id))
             cur = conn.execute(
                 """

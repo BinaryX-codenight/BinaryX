@@ -1,3 +1,4 @@
+// Yol durumuna gore haritada kullanilacak cizgi renkleri (Ister 1.4)
 const DURUM_RENK = {
   acik: "#3ccf8e",
   riskli: "#f2b84b",
@@ -79,12 +80,14 @@ function filtreSecenekleriniDoldur(tumYerlesimler, tumYollar) {
   havaSel.value = mevcutHava;
 }
 
+// Harita katmanlarini temizleyip guncel yol ve yerlesim verilerine gore yeniden cizer
 function haritayiCiz() {
   yolKatmani.clearLayers();
   yerlesimKatmani.clearLayers();
 
   const noktalar = [];
 
+  // 1) Yollar: baslangic ve bitis koordinatlari arasina durum rengine gore cizgi cizilir
   for (const yol of state.yollar) {
     const b = state.haritaYerlesimSozluk[yol.baslangic];
     const s = state.haritaYerlesimSozluk[yol.bitis];
@@ -108,6 +111,7 @@ function haritayiCiz() {
     cizgi.addTo(yolKatmani);
   }
 
+  // 2) Yerlesimler: hastaneli ilce merkezleri mavi ve buyuk, koyler acik renkli daire olarak cizilir
   for (const y of state.yerlesimler) {
     noktalar.push([y.lat, y.lon]);
     const merkezMi = y.tur === "merkez";
@@ -231,6 +235,7 @@ function yolListesiCiz() {
     .join("");
 }
 
+// Yerlesim secildiginde detay bilgilerini, komsulari ve bagli yollari alt panelde gosterir (Ister 1.6)
 async function yerlesimSec(id) {
   state.seciliTip = "yerlesim";
   state.seciliId = id;
@@ -288,6 +293,7 @@ async function yerlesimSec(id) {
   `;
 }
 
+// Yol secildiginde durum degistirme formunu ve gecmis kayitlarini alt panelde acar (Ister 1.5)
 async function yolSec(id) {
   state.seciliTip = "yol";
   state.seciliId = id;
@@ -359,6 +365,7 @@ async function yolSec(id) {
   `;
 }
 
+// Yol durum formunu PATCH /api/yollar/{id}/durum endpoint'ine gonderir ve ekrani tazeler
 async function durumKaydet(event, yolId) {
   event.preventDefault();
   const yeni_durum = document.getElementById("inp-yeni-durum").value;

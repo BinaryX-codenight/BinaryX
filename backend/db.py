@@ -10,7 +10,9 @@ DEFAULT_DB_PATH = BASE_DIR / "kis_kalkani.db"
 def get_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     """SQLite veritabani baglantisi olusturur ve satir erisimini sozluk gibi ayarlar."""
     conn = sqlite3.connect(db_path)
+    # Satirlara kolon adiyla (row["ad"]) erisebilmek icin Row fabrikasi kullanilir
     conn.row_factory = sqlite3.Row
+    # Foreign key kisitlamalarinin SQLite tarafinda gercekten denetlenmesini saglar
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -70,6 +72,7 @@ def import_json_data(
         return {"imported": False, "reason": "JSON dosyalari data/ klasorunde bulunamadi."}
 
     with get_connection(db_path) as conn:
+        # Uygulama her acildiginda mevcut veriyi ezmemek icin tablo doluluk kontrolu yapilir
         mevcut_yerlesim = conn.execute("SELECT COUNT(*) FROM yerlesimler").fetchone()[0]
         mevcut_yol = conn.execute("SELECT COUNT(*) FROM yollar").fetchone()[0]
         if not force and mevcut_yerlesim > 0 and mevcut_yol > 0:
@@ -83,6 +86,7 @@ def import_json_data(
         yerlesim_data = json.loads(yerlesimler_path.read_text(encoding="utf-8"))
         yol_data = json.loads(yollar_path.read_text(encoding="utf-8"))
 
+        # Zorla yenileme istendiyse foreign key sirasina uygun sekilde once gecmis ve yollar silinir
         if force:
             conn.execute("DELETE FROM yol_durum_gecmisi")
             conn.execute("DELETE FROM yollar")
