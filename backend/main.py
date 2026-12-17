@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, Body, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +26,7 @@ from backend.models import (
     DurumGuncelleIstek,
 )
 from backend.risk import load_weather_index, score_roads, weather_for
+from backend.service import authenticate
 from backend.rota import en_yakin_hastane
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -52,7 +53,11 @@ def create_app(
 ) -> FastAPI:
     """FastAPI uygulamasini olusturur ve tum REST endpoint'lerini baglar."""
 
-    hava_index = load_weather_index(hava_path)
+    try:
+        hava_index = load_weather_index(hava_path)
+    except (OSError, ValueError):
+        hava_index = {}
+    last_good = {}
 
     # Uygulama olusturulurken tablolar kurulur ve data/ altindaki JSON dosyalari ice aktarilir
     init_db(db_path)
@@ -88,6 +93,7 @@ def create_app(
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
         return response
 
+    @app.get("/health")
     @app.get("/api/saglik")
     def saglik_kontrolu():
         with get_connection(db_path) as conn:
@@ -227,6 +233,56 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {**sonuc, "saat": f"{saat:02d}"}
+
+    @app.get("/internal/yerlesimler", dependencies=[Depends(authenticate)])
+    def ajan_yerlesimler():
+        with get_connection(db_path) as conn:
+            return [dict(r) for r in conn.execute("SELECT id, ad FROM yerlesimler")]
+
+    @app.get("/internal/karar", dependencies=[Depends(authenticate)])
+    def karar(baslangic: str, arac: str, saat: int = Query(ge=0, le=23)):
+        with get_connection(db_path) as conn:
+            places = [dict(r) for r in conn.execute("SELECT * FROM yerlesimler")]
+            roads = [dict(r) for r in conn.execute("SELECT * FROM yollar ORDER BY id")]
+        names = {p["id"]: p["ad"] for p in places}
+        if baslangic not in names:
+            raise HTTPException(404, "Yerleşim bulunamadı.")
+
+        # Yalnızca bütün yollar için doğrulanmış saatlik veriyi sakla.
+        try:
+            fresh = load_weather_index(hava_path)
+            scored = score_roads(roads, fresh, saat)
+            last_good[saat] = fresh
+            source = "güncel"
+        except (OSError, ValueError, TypeError, OverflowError):
+            try:
+                scored = score_roads(roads, last_good.get(saat, hava_index), saat)
+            except (ValueError, TypeError, OverflowError):
+                raise HTTPException(503, "Bu saat için hava verisi yok.")
+            source = "son bilinen"
+        try:
+            route = en_yakin_hastane(baslangic, places, scored, arac)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        # Ulaşılamayan hedeflerde erişilebilir bölgenin sınırını göster.
+        nodes = set(route["yerlesimler"])
+        if route["hedef"] is None:
+            while True:
+                size = len(nodes)
+                for road in scored:
+                    ends = {road["baslangic"], road["bitis"]}
+                    if ends & nodes and (road["durum"] == "acik" or
+                                         (arac == "4x4" and road["durum"] == "riskli")):
+                        nodes.update(ends)
+                if len(nodes) == size:
+                    break
+        relevant = [
+            r for r in scored if r["id"] in route["yollar"] or
+            (r["durum"] != "acik" and {r["baslangic"], r["bitis"]} & nodes)
+        ]
+        return {**route, "hastane": names.get(route["hedef"]),
+                "hava_verisi": source, "riskler": relevant}
 
     @app.get("/api/yerlesimler")
     def yerlesim_listesi(

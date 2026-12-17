@@ -83,3 +83,27 @@ GitHub Actions, her push ve pull request'te bu testleri otomatik çalıştırır
 ## Git iş akışı
 
 `main` teslim edilen sürüm, `dev` entegrasyon dalı, her iş için `feature/*` dalı olarak kullanılır. Özelliği `feature/*` dalında geliştirin, testleri çalıştırın ve `dev` hedefine pull request açın. CI başarılı olduktan sonra birleştirin; etkinlik sürümünü `dev` → `main` pull request'iyle teslim edin.
+
+## Modül 3 — Karar ajanı
+
+Depo kökünde `docker compose up --build` çalıştırın. Sonraki başlatmalarda
+`docker compose up` yeterlidir. Çekirdek http://localhost:8000 adresindedir.
+Ajanı http://localhost:8001/docs üzerinden POST /sor ile deneyebilirsiniz.
+Her iki serviste de GET /health bulunur. Adımları `docker compose logs -f agent` ile izleyin.
+
+```json
+{"soru":"Saat 10:00'da Taşlıyamaç'tan ambulans çıkarsa hangi hastaneye gider, hangi yoldan?"}
+```
+
+Kural tabanlı Türkçe çözümleyici tek yerleşim adı veya kodu ve tam saat
+(ör. saat 10 veya 10:00) bekler. Varsayılan araç standarttır.
+4x4 için soruya “4x4” veya “dört çeker” ekleyin. Harici dil modeli gerekmez.
+Ajan /internal/yerlesimler ve /internal/karar çağrılarında X-Service-Key
+başlığı kullanır. Yerel demo anahtarını değiştirmek için kökteki .env dosyasına
+`SERVICE_KEY=...` yazın. Mevcut herkese açık API uçları korunmuştur.
+
+Çekirdek her ajan sorgusunda data/hava.json dosyasını okur. Okuma hatasında
+aynı saat için bellekteki son geçerli veriyi kullanır ve cevapta bunu belirtir.
+Yeniden başlatma belleği temizler. Geçerli veri hiç yoksa HTTP 503 döner.
+Yol durumları çekirdek konteynerinin SQLite dosyasındadır ve konteyner
+yeniden oluşturulduğunda sıfırlanır. Test komutu `python -m pytest -q`.
