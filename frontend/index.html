@@ -9,6 +9,11 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
     crossorigin=""
   />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    crossorigin=""
+  />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -110,12 +115,12 @@
       <div class="panel harita-kapsayici">
         <div class="gorunum-kontrol">
           <button id="btn-2d" class="btn-kucuk aktif">2D Harita</button>
-          <button id="btn-3d" class="btn-kucuk">3D Yollar &amp; Rakım</button>
-          <button id="btn-3d-sifirla" class="btn-kucuk gizli" title="3D kamerayı sıfırla">Sıfırla</button>
+          <button id="btn-3d" class="btn-kucuk">3D Uydu Haritası</button>
+          <button id="btn-3d-sifirla" class="btn-kucuk gizli" title="3D uydu kamerasını sıfırla">Sıfırla</button>
         </div>
         <div id="harita"></div>
-        <canvas id="harita-3d" class="gizli"></canvas>
-        <div id="ipucu-3d" class="ipucu-3d gizli">Sürükle: Döndür · Tekerlek: Yakınlaş · Tıkla: Seç</div>
+        <div id="harita-3d" class="gizli"></div>
+        <div id="ipucu-3d" class="ipucu-3d gizli">Sağ tık / Ctrl+Sürükle: 3D Eğ &amp; Döndür · Tıkla: Seç</div>
         <div class="harita-lejant">
           <span><i class="cizgi yesil"></i> Açık</span>
           <span><i class="cizgi turuncu"></i> Riskli</span>
@@ -137,6 +142,10 @@
 
   <script
     src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script
+    src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
     crossorigin=""
   ></script>
   <script src="/static/app.js"></script>

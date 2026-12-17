@@ -27,19 +27,11 @@ const state = {
   gorunum: "2d", // '2d' | '3d'
 };
 
-// 3D gorunum kamera ve etkilesim durumu
-const cam3d = {
-  yaw: -0.45,
-  pitch: 0.58,
-  zoom: 1.0,
-  drag: false,
-  moved: false,
-  lastX: 0,
-  lastY: 0,
-  hover: null, // { tip: 'yerlesim' | 'yol', id, text, x, y }
-  ekranYerlesimler: [],
-  ekranYollar: [],
-};
+// 3D Uydu (MapLibre GL JS + 3D Arazi) degiskenleri
+let map3d = null;
+let map3dHazir = false;
+let popup3d = null;
+let merkezEtiketleri3d = [];
 
 // Leaflet harita kurulumu
 const harita = L.map("harita").setView([38.4, 42.1], 10);
@@ -151,278 +143,215 @@ function haritayiCiz() {
     state.haritaOdaklandi = true;
   }
 
-  // 3D gorunum aktifse 3D sahneyi de guncel verilerle yeniden cizer
+  // 3D uydu gorunumu aktifse GeoJSON katmanlarini da guncelle
   if (state.gorunum === "3d") {
-    sahne3DCiz();
+    harita3DGuncelle();
   }
 }
 
-// --- 3D Yükselti ve Yol Görünümü Motoru (Canvas 3D Projeksiyon) ---
-function sinirlariHesapla3D() {
-  const tumu = Object.values(state.haritaYerlesimSozluk);
-  if (!tumu.length) {
-    return { minLat: 38.2, maxLat: 38.9, minLon: 41.8, maxLon: 42.8, minRak: 1100, maxRak: 2200 };
-  }
-  const lats = tumu.map((y) => y.lat);
-  const lons = tumu.map((y) => y.lon);
-  const raks = tumu.map((y) => y.rakim_m).concat(state.yollar.map((y) => y.en_yuksek_rakim_m));
-  return {
-    minLat: Math.min(...lats),
-    maxLat: Math.max(...lats),
-    minLon: Math.min(...lons),
-    maxLon: Math.max(...lons),
-    minRak: Math.min(...raks) - 100,
-    maxRak: Math.max(...raks) + 50,
-  };
-}
-
-function nokta3DProjeksiyon(lat, lon, rakimM, sinir, w, h) {
-  const spanLon = Math.max(0.01, sinir.maxLon - sinir.minLon);
-  const spanLat = Math.max(0.01, sinir.maxLat - sinir.minLat);
-  const spanRak = Math.max(100, sinir.maxRak - sinir.minRak);
-
-  // Koordinatlari -1..1 arasina normalize et (enlem yukari dogru ters cevrilir)
-  const nx = ((lon - sinir.minLon) / spanLon - 0.5) * 2.2;
-  const nz = -((lat - sinir.minLat) / spanLat - 0.5) * 2.2;
-  const ny = ((rakimM - sinir.minRak) / spanRak) * 0.95;
-
-  // Y ekseninde (yaw) ve X ekseninde (pitch) 3D dondurme
-  const cy = Math.cos(cam3d.yaw);
-  const sy = Math.sin(cam3d.yaw);
-  const x1 = nx * cy - nz * sy;
-  const z1 = nx * sy + nz * cy;
-
-  const cp = Math.cos(cam3d.pitch);
-  const sp = Math.sin(cam3d.pitch);
-  const y2 = ny * cp - z1 * sp;
-  const z2 = ny * sp + z1 * cp;
-
-  const kameraUzaklik = 4.2 / cam3d.zoom;
-  const derinlik = kameraUzaklik - z2;
-  const olcek = (Math.min(w, h) * 0.72) / Math.max(0.6, derinlik);
-
-  return {
-    x: w / 2 + x1 * olcek,
-    y: h * 0.56 - y2 * olcek,
-    z: z2,
-    olcek,
-  };
-}
-
-function sahne3DCiz() {
-  const canvas = document.getElementById("harita-3d");
-  if (!canvas) return;
-  const rect = canvas.parentElement.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(300, Math.floor(rect.width));
-  const h = Math.max(360, Math.floor(rect.height));
-  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-  }
-
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-
-  const sinir = sinirlariHesapla3D();
-  cam3d.ekranYerlesimler = [];
-  cam3d.ekranYollar = [];
-
-  // 1) Taban yukselti izgarasi (deniz seviyesi yerine bolge taban rakimi)
-  ctx.strokeStyle = "rgba(61, 139, 217, 0.16)";
-  ctx.lineWidth = 1;
-  const adim = 8;
-  for (let i = 0; i <= adim; i++) {
-    const t = i / adim;
-    const lat = sinir.minLat + t * (sinir.maxLat - sinir.minLat);
-    const lon = sinir.minLon + t * (sinir.maxLon - sinir.minLon);
-
-    const p1 = nokta3DProjeksiyon(lat, sinir.minLon, sinir.minRak, sinir, w, h);
-    const p2 = nokta3DProjeksiyon(lat, sinir.maxLon, sinir.minRak, sinir, w, h);
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
-
-    const p3 = nokta3DProjeksiyon(sinir.minLat, lon, sinir.minRak, sinir, w, h);
-    const p4 = nokta3DProjeksiyon(sinir.maxLat, lon, sinir.minRak, sinir, w, h);
-    ctx.beginPath();
-    ctx.moveTo(p3.x, p3.y);
-    ctx.lineTo(p4.x, p4.y);
-    ctx.stroke();
-  }
-
-  // 2) Yollar: baslangic rakimindan en_yuksek_rakim_m gecidine egri 3D yay olarak cizilir
-  const siraliYollar = [...state.yollar].map((yol) => {
+// --- 3D Uydu Haritasi (MapLibre GL JS + Esri Uydu + AWS Terrarium 3D Arazi) ---
+function yolGeoJsonOlustur() {
+  const features = [];
+  for (const yol of state.yollar) {
     const b = state.haritaYerlesimSozluk[yol.baslangic];
     const s = state.haritaYerlesimSozluk[yol.bitis];
-    if (!b || !s) return null;
-    const pB = nokta3DProjeksiyon(b.lat, b.lon, b.rakim_m, sinir, w, h);
-    const pS = nokta3DProjeksiyon(s.lat, s.lon, s.rakim_m, sinir, w, h);
-    const midLat = (b.lat + s.lat) / 2;
-    const midLon = (b.lon + s.lon) / 2;
-    const pTepe = nokta3DProjeksiyon(midLat, midLon, yol.en_yuksek_rakim_m, sinir, w, h);
-    const pTaban = nokta3DProjeksiyon(midLat, midLon, sinir.minRak, sinir, w, h);
-    // Bezier kontrol noktasi egriyi en_yuksek_rakim_m yuksekliginden gecirir
-    const cx = 2 * pTepe.x - 0.5 * (pB.x + pS.x);
-    const cy = 2 * pTepe.y - 0.5 * (pB.y + pS.y);
-    return { yol, b, s, pB, pS, pTepe, pTaban, cx, cy, z: (pB.z + pS.z + pTepe.z) / 3 };
-  }).filter(Boolean).sort((a, b) => a.z - b.z);
-
-  for (const item of siraliYollar) {
-    const { yol, b, s, pB, pS, pTepe, pTaban, cx, cy } = item;
-    const secili = state.seciliTip === "yol" && state.seciliId === yol.id;
-    const hovered = cam3d.hover && cam3d.hover.tip === "yol" && cam3d.hover.id === yol.id;
-    const renk = DURUM_RENK[yol.durum] || "#94a3b8";
-
-    // Gecit tepesinden tabana hafif yukselti cizgisi
-    ctx.strokeStyle = "rgba(143, 161, 191, 0.16)";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(pTepe.x, pTepe.y);
-    ctx.lineTo(pTaban.x, pTaban.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 3D yol yayi
-    ctx.strokeStyle = secili || hovered ? "#ffffff" : renk;
-    ctx.lineWidth = secili ? 7 : hovered ? 6 : 3.5;
-    ctx.beginPath();
-    ctx.moveTo(pB.x, pB.y);
-    ctx.quadraticCurveTo(cx, cy, pS.x, pS.y);
-    ctx.stroke();
-
-    if (secili || hovered) {
-      ctx.strokeStyle = renk;
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.moveTo(pB.x, pB.y);
-      ctx.quadraticCurveTo(cx, cy, pS.x, pS.y);
-      ctx.stroke();
-
-      ctx.fillStyle = "#e6edf7";
-      ctx.font = "600 11px system-ui, sans-serif";
-      ctx.fillText(`${yol.id} (${yol.en_yuksek_rakim_m}m)`, pTepe.x + 6, pTepe.y - 6);
-    }
-
-    cam3d.ekranYollar.push({
-      id: yol.id,
-      text: `${yol.id}: ${b.ad} ↔ ${s.ad} (${DURUM_ETIKET[yol.durum] || yol.durum}, ${yol.en_yuksek_rakim_m} m)`,
-      pB,
-      pS,
-      pTepe,
-      cx,
-      cy,
+    if (!b || !s) continue;
+    features.push({
+      type: "Feature",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [b.lon, b.lat],
+          [s.lon, s.lat],
+        ],
+      },
+      properties: {
+        id: yol.id,
+        durum: yol.durum,
+        renk: DURUM_RENK[yol.durum] || "#94a3b8",
+        secili: state.seciliTip === "yol" && state.seciliId === yol.id,
+        etiket: `${yol.id}: ${b.ad} ↔ ${s.ad} (${DURUM_ETIKET[yol.durum] || yol.durum}, ${yol.uzunluk_km} km, Max ${yol.en_yuksek_rakim_m} m)`,
+      },
     });
   }
+  return { type: "FeatureCollection", features };
+}
 
-  // 3) Yerlesimler: tabandan rakim_m yuksekligine cikan 3D sutun ve nokta
-  const siraliYer = state.yerlesimler.map((y) => {
-    const pUst = nokta3DProjeksiyon(y.lat, y.lon, y.rakim_m, sinir, w, h);
-    const pAlt = nokta3DProjeksiyon(y.lat, y.lon, sinir.minRak, sinir, w, h);
-    return { y, pUst, pAlt };
-  }).sort((a, b) => a.pUst.z - b.pUst.z);
+function yerlesimGeoJsonOlustur() {
+  return {
+    type: "FeatureCollection",
+    features: state.yerlesimler.map((y) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [y.lon, y.lat] },
+      properties: {
+        id: y.id,
+        ad: y.ad,
+        ilce: y.ilce,
+        tur: y.tur,
+        rakim_m: y.rakim_m,
+        secili: state.seciliTip === "yerlesim" && state.seciliId === y.id,
+        etiket: y.tur === "merkez" ? `${y.ad} (Hastane · ${y.rakim_m} m)` : `${y.ad} (${y.ilce} · ${y.rakim_m} m)`,
+      },
+    })),
+  };
+}
 
-  for (const { y, pUst, pAlt } of siraliYer) {
-    const merkezMi = y.tur === "merkez";
-    const secili = state.seciliTip === "yerlesim" && state.seciliId === y.id;
-    const hovered = cam3d.hover && cam3d.hover.tip === "yerlesim" && cam3d.hover.id === y.id;
+function harita3DKur() {
+  if (map3d) {
+    map3d.resize();
+    harita3DGuncelle();
+    return;
+  }
+  if (typeof maplibregl === "undefined") {
+    toastGoster("3D harita kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.", true);
+    return;
+  }
 
-    // Yukselti diregi
-    ctx.strokeStyle = merkezMi ? "rgba(124, 196, 255, 0.55)" : "rgba(203, 213, 225, 0.3)";
-    ctx.lineWidth = merkezMi ? 2 : 1;
-    ctx.beginPath();
-    ctx.moveTo(pAlt.x, pAlt.y);
-    ctx.lineTo(pUst.x, pUst.y);
-    ctx.stroke();
+  // Uydu goruntusu (Esri World Imagery) + Gercek 3D arazi yukseltisi (Terrarium DEM)
+  map3d = new maplibregl.Map({
+    container: "harita-3d",
+    center: [42.26, 38.49],
+    zoom: 9.6,
+    pitch: 62,
+    bearing: -20,
+    maxPitch: 85,
+    antialias: true,
+    style: {
+      version: 8,
+      sources: {
+        uydu: {
+          type: "raster",
+          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+          tileSize: 256,
+          maxzoom: 18,
+          attribution: "Esri World Imagery",
+        },
+        "arazi-dem": {
+          type: "raster-dem",
+          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+          encoding: "terrarium",
+          tileSize: 256,
+          maxzoom: 15,
+        },
+      },
+      layers: [{ id: "uydu-katman", type: "raster", source: "uydu" }],
+      terrain: { source: "arazi-dem", exaggeration: 2.2 },
+    },
+  });
 
-    // Taban golgesi
-    ctx.fillStyle = "rgba(124, 196, 255, 0.25)";
-    ctx.beginPath();
-    ctx.arc(pAlt.x, pAlt.y, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+  // Sag alt koseye yakinlastirma, pusula ve 3D egim kontrolu ekle
+  map3d.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+  popup3d = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
 
-    // Yerlesim noktasi
-    const r = merkezMi ? (secili || hovered ? 9 : 7) : (secili || hovered ? 7 : 4.5);
-    ctx.fillStyle = merkezMi ? "#3d8bd9" : "#e2e8f0";
-    ctx.strokeStyle = secili || hovered ? "#f2b84b" : "#ffffff";
-    ctx.lineWidth = secili || hovered ? 2.5 : 1.5;
-    ctx.beginPath();
-    ctx.arc(pUst.x, pUst.y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+  map3d.on("load", () => {
+    map3dHazir = true;
 
-    if (merkezMi || secili || hovered) {
-      ctx.fillStyle = merkezMi ? "#7cc4ff" : "#e6edf7";
-      ctx.font = `${merkezMi ? "700" : "500"} 11px system-ui, sans-serif`;
-      ctx.fillText(`${y.ad} (${y.rakim_m}m)`, pUst.x + r + 4, pUst.y + 4);
-    }
+    map3d.addSource("yollar-geo", { type: "geojson", data: yolGeoJsonOlustur() });
+    map3d.addSource("yerlesimler-geo", { type: "geojson", data: yerlesimGeoJsonOlustur() });
 
-    cam3d.ekranYerlesimler.push({
-      id: y.id,
-      text: `${y.ad} (${y.ilce}, ${y.rakim_m} m)`,
-      x: pUst.x,
-      y: pUst.y,
-      r: r + 5,
+    // Uydu uzerinde yollarin net okunmasi icin koyu golge alt cizgi + durum renkli ust cizgi
+    map3d.addLayer({
+      id: "yollar-golge",
+      type: "line",
+      source: "yollar-geo",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#070d19",
+        "line-width": ["case", ["==", ["get", "secili"], true], 10, 7],
+        "line-opacity": 0.75,
+      },
     });
-  }
 
-  // Hover etiketi cizimi
-  if (cam3d.hover) {
-    const pad = 6;
-    ctx.font = "12px system-ui, sans-serif";
-    const tw = ctx.measureText(cam3d.hover.text).width;
-    const bx = Math.min(w - tw - pad * 2 - 10, cam3d.hover.x + 12);
-    const by = Math.max(10, cam3d.hover.y - 26);
-    ctx.fillStyle = "rgba(11, 18, 32, 0.94)";
-    ctx.strokeStyle = "#3d8bd9";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, tw + pad * 2, 22, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#e6edf7";
-    ctx.fillText(cam3d.hover.text, bx + pad, by + 15);
-  }
+    map3d.addLayer({
+      id: "yollar-cizgi",
+      type: "line",
+      source: "yollar-geo",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["get", "renk"],
+        "line-width": ["case", ["==", ["get", "secili"], true], 7, 4.5],
+        "line-opacity": 0.95,
+      },
+    });
+
+    map3d.addLayer({
+      id: "yerlesimler-nokta",
+      type: "circle",
+      source: "yerlesimler-geo",
+      paint: {
+        "circle-radius": [
+          "case",
+          ["==", ["get", "secili"], true],
+          11,
+          ["==", ["get", "tur"], "merkez"],
+          8,
+          5.5,
+        ],
+        "circle-color": ["case", ["==", ["get", "tur"], "merkez"], "#3d8bd9", "#e2e8f0"],
+        "circle-stroke-color": ["case", ["==", ["get", "secili"], true], "#f2b84b", "#ffffff"],
+        "circle-stroke-width": ["case", ["==", ["get", "secili"], true], 3, 2],
+      },
+    });
+
+    // Tiklama ve hover etkilesimleri
+    map3d.on("click", "yerlesimler-nokta", (e) => {
+      if (e.features && e.features.length) {
+        yerlesimSec(e.features[0].properties.id);
+      }
+    });
+
+    map3d.on("click", "yollar-cizgi", (e) => {
+      const tiklananYer = map3d.queryRenderedFeatures(e.point, { layers: ["yerlesimler-nokta"] });
+      if (tiklananYer.length) return;
+      if (e.features && e.features.length) {
+        yolSec(e.features[0].properties.id);
+      }
+    });
+
+    ["yerlesimler-nokta", "yollar-cizgi"].forEach((katman) => {
+      map3d.on("mouseenter", katman, () => {
+        map3d.getCanvas().style.cursor = "pointer";
+      });
+      map3d.on("mousemove", katman, (e) => {
+        if (!e.features || !e.features.length) return;
+        popup3d.setLngLat(e.lngLat).setText(e.features[0].properties.etiket).addTo(map3d);
+      });
+      map3d.on("mouseleave", katman, () => {
+        map3d.getCanvas().style.cursor = "";
+        popup3d.remove();
+      });
+    });
+
+    harita3DGuncelle();
+  });
 }
 
-function noktaDogruMesafe(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len2 = dx * dx + dy * dy;
-  if (len2 === 0) return Math.hypot(px - x1, py - y1);
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
+function harita3DGuncelle() {
+  if (!map3d || !map3dHazir) return;
+  const yolSrc = map3d.getSource("yollar-geo");
+  const yerSrc = map3d.getSource("yerlesimler-geo");
+  if (yolSrc) yolSrc.setData(yolGeoJsonOlustur());
+  if (yerSrc) yerSrc.setData(yerlesimGeoJsonOlustur());
 
-function hedefBul3D(mx, my) {
-  for (let i = cam3d.ekranYerlesimler.length - 1; i >= 0; i--) {
-    const y = cam3d.ekranYerlesimler[i];
-    if (Math.hypot(mx - y.x, my - y.y) <= y.r) {
-      return { tip: "yerlesim", id: y.id, text: y.text, x: mx, y: my };
-    }
+  // Hastaneli ilce merkezlerinin adlarini 3D uydu haritasinda sabit etiket olarak goster
+  merkezEtiketleri3d.forEach((m) => m.remove());
+  merkezEtiketleri3d = [];
+  for (const y of state.yerlesimler) {
+    if (y.tur !== "merkez") continue;
+    const el = document.createElement("div");
+    el.className = "etiket-3d";
+    el.textContent = y.ad;
+    const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
+      .setLngLat([y.lon, y.lat])
+      .addTo(map3d);
+    merkezEtiketleri3d.push(marker);
   }
-  let enYakin = null;
-  let minDist = 10;
-  for (const yol of cam3d.ekranYollar) {
-    // Egriyi iki parca (baslangic->tepe ve tepe->bitis) olarak yaklasik test et
-    const d1 = noktaDogruMesafe(mx, my, yol.pB.x, yol.pB.y, yol.pTepe.x, yol.pTepe.y);
-    const d2 = noktaDogruMesafe(mx, my, yol.pTepe.x, yol.pTepe.y, yol.pS.x, yol.pS.y);
-    const d = Math.min(d1, d2);
-    if (d < minDist) {
-      minDist = d;
-      enYakin = { tip: "yol", id: yol.id, text: yol.text, x: mx, y: my };
-    }
-  }
-  return enYakin;
 }
 
 function gorunumDegistir(mod) {
   state.gorunum = mod;
   const harita2d = document.getElementById("harita");
-  const canvas3d = document.getElementById("harita-3d");
+  const harita3d = document.getElementById("harita-3d");
   const ipucu3d = document.getElementById("ipucu-3d");
   const btnSifirla = document.getElementById("btn-3d-sifirla");
 
@@ -430,14 +359,14 @@ function gorunumDegistir(mod) {
   document.getElementById("btn-3d").classList.toggle("aktif", mod === "3d");
 
   harita2d.classList.toggle("gizli", mod !== "2d");
-  canvas3d.classList.toggle("gizli", mod !== "3d");
+  harita3d.classList.toggle("gizli", mod !== "3d");
   ipucu3d.classList.toggle("gizli", mod !== "3d");
   btnSifirla.classList.toggle("gizli", mod !== "3d");
 
   if (mod === "2d") {
     setTimeout(() => harita.invalidateSize(), 50);
   } else {
-    sahne3DCiz();
+    harita3DKur();
   }
 }
 
@@ -548,6 +477,9 @@ async function yerlesimSec(id) {
 
   const detay = await apiGet(`/api/yerlesimler/${id}`);
   harita.panTo([detay.lat, detay.lon]);
+  if (state.gorunum === "3d" && map3d) {
+    map3d.easeTo({ center: [detay.lon, detay.lat], zoom: Math.max(map3d.getZoom(), 11), duration: 700 });
+  }
 
   const panel = document.getElementById("detay-panel");
   const komsularHtml = detay.komsular.length
@@ -609,6 +541,9 @@ async function yolSec(id) {
   const s = state.haritaYerlesimSozluk[yol.bitis];
   if (b && s) {
     harita.fitBounds([[b.lat, b.lon], [s.lat, s.lon]], { padding: [50, 50], maxZoom: 12 });
+    if (state.gorunum === "3d" && map3d) {
+      map3d.fitBounds([[b.lon, b.lat], [s.lon, s.lat]], { padding: 70, maxZoom: 12, pitch: 62, duration: 700 });
+    }
   }
 
   const gecmisHtml = yol.gecmis.length
@@ -744,69 +679,16 @@ window.yerlesimSec = yerlesimSec;
 window.yolSec = yolSec;
 window.durumKaydet = durumKaydet;
 
-// 2D / 3D gorunum dugmeleri ve fare/tekerlek etkilesimleri
+// 2D / 3D uydu gorunum dugmeleri
 document.getElementById("btn-2d").addEventListener("click", () => gorunumDegistir("2d"));
 document.getElementById("btn-3d").addEventListener("click", () => gorunumDegistir("3d"));
 document.getElementById("btn-3d-sifirla").addEventListener("click", () => {
-  cam3d.yaw = -0.45;
-  cam3d.pitch = 0.58;
-  cam3d.zoom = 1.0;
-  sahne3DCiz();
-});
-
-const canvas3dEl = document.getElementById("harita-3d");
-canvas3dEl.addEventListener("mousedown", (e) => {
-  cam3d.drag = true;
-  cam3d.moved = false;
-  cam3d.lastX = e.clientX;
-  cam3d.lastY = e.clientY;
-});
-window.addEventListener("mousemove", (e) => {
-  if (state.gorunum !== "3d") return;
-  if (cam3d.drag) {
-    const dx = e.clientX - cam3d.lastX;
-    const dy = e.clientY - cam3d.lastY;
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) cam3d.moved = true;
-    cam3d.yaw += dx * 0.008;
-    cam3d.pitch = Math.max(0.15, Math.min(1.45, cam3d.pitch + dy * 0.008));
-    cam3d.lastX = e.clientX;
-    cam3d.lastY = e.clientY;
-    sahne3DCiz();
-    return;
-  }
-  const rect = canvas3dEl.getBoundingClientRect();
-  const mx = e.clientX - rect.left;
-  const my = e.clientY - rect.top;
-  if (mx >= 0 && my >= 0 && mx <= rect.width && my <= rect.height) {
-    cam3d.hover = hedefBul3D(mx, my);
-    canvas3dEl.style.cursor = cam3d.hover ? "pointer" : "grab";
-    sahne3DCiz();
+  if (map3d) {
+    map3d.flyTo({ center: [42.26, 38.49], zoom: 9.6, pitch: 62, bearing: -20, duration: 900 });
   }
 });
-window.addEventListener("mouseup", (e) => {
-  if (!cam3d.drag) return;
-  cam3d.drag = false;
-  if (!cam3d.moved && state.gorunum === "3d") {
-    const rect = canvas3dEl.getBoundingClientRect();
-    const hedef = hedefBul3D(e.clientX - rect.left, e.clientY - rect.top);
-    if (hedef) {
-      if (hedef.tip === "yerlesim") yerlesimSec(hedef.id);
-      else yolSec(hedef.id);
-    }
-  }
-});
-canvas3dEl.addEventListener(
-  "wheel",
-  (e) => {
-    if (state.gorunum !== "3d") return;
-    e.preventDefault();
-    cam3d.zoom = Math.max(0.6, Math.min(2.6, cam3d.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
-    sahne3DCiz();
-  },
-  { passive: false }
-);
 window.addEventListener("resize", () => {
-  if (state.gorunum === "3d") sahne3DCiz();
+  if (state.gorunum === "3d" && map3d) map3d.resize();
 });
 
 tumVeriyiTazele().catch((err) => toastGoster(err.message, true));
