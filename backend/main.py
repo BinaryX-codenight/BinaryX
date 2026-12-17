@@ -73,6 +73,13 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
             content={"detail": "Gecersiz istek verisi.", "errors": exc.errors()},
         )
 
+    @app.middleware("http")
+    async def no_cache_frontend(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        return response
+
     @app.get("/api/saglik")
     def saglik_kontrolu():
         with get_connection(db_path) as conn:

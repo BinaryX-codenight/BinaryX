@@ -532,16 +532,18 @@ function yolListesiCiz() {
 }
 
 // Yerlesim secildiginde detay bilgilerini, komsulari ve bagli yollari alt panelde gosterir (Ister 1.6)
-async function yerlesimSec(id) {
+async function yerlesimSec(id, kameraOdakla = true) {
   state.seciliTip = "yerlesim";
   state.seciliId = id;
   yerlesimListesiCiz();
   haritayiCiz();
 
   const detay = await apiGet(`/api/yerlesimler/${id}`);
-  harita.panTo([detay.lat, detay.lon]);
-  if (state.gorunum === "3d" && map3d) {
-    map3d.easeTo({ center: [detay.lon, detay.lat], zoom: Math.max(map3d.getZoom(), 11), duration: 700 });
+  if (kameraOdakla) {
+    harita.panTo([detay.lat, detay.lon]);
+    if (state.gorunum === "3d" && map3d) {
+      map3d.easeTo({ center: [detay.lon, detay.lat], zoom: Math.max(map3d.getZoom(), 11), duration: 700 });
+    }
   }
 
   const panel = document.getElementById("detay-panel");
@@ -593,7 +595,7 @@ async function yerlesimSec(id) {
 }
 
 // Yol secildiginde durum degistirme formunu ve gecmis kayitlarini alt panelde acar (Ister 1.5)
-async function yolSec(id) {
+async function yolSec(id, kameraOdakla = true) {
   state.seciliTip = "yol";
   state.seciliId = id;
   yolListesiCiz();
@@ -602,7 +604,7 @@ async function yolSec(id) {
   const yol = await apiGet(`/api/yollar/${id}`);
   const b = state.haritaYerlesimSozluk[yol.baslangic];
   const s = state.haritaYerlesimSozluk[yol.bitis];
-  if (b && s) {
+  if (b && s && kameraOdakla) {
     harita.fitBounds([[b.lat, b.lon], [s.lat, s.lon]], { padding: [50, 50], maxZoom: 12 });
     if (state.gorunum === "3d" && map3d) {
       map3d.fitBounds([[b.lon, b.lat], [s.lon, s.lat]], { padding: 70, maxZoom: 12, pitch: 62, duration: 700 });
@@ -730,6 +732,13 @@ async function tumVeriyiTazele() {
   ozetGuncelle(tumYerlesimler, tumYollar);
   filtreSecenekleriniDoldur(tumYerlesimler, tumYollar);
   await Promise.all([yerlesimleriYukle(), yollariYukle(), gecmisiYukle()]);
+
+  // Eger altta secili bir yol veya yerlesim aciksa, guncel durumu hemen orada da yenile
+  if (state.seciliTip === "yol" && state.seciliId) {
+    await yolSec(state.seciliId, false);
+  } else if (state.seciliTip === "yerlesim" && state.seciliId) {
+    await yerlesimSec(state.seciliId, false);
+  }
 }
 
 // Sekme gecisleri
