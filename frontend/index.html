@@ -121,6 +121,22 @@
           <button id="btn-3d" class="btn-kucuk">3D Uydu Haritası</button>
           <button id="btn-odakla" class="btn-kucuk" title="Görünür yerleşim ve yollara odaklan">Odakla</button>
         </div>
+        <div class="harita-senaryo-kontrol">
+          <label for="risk-saat">15 Ocak 2027 · Hava saati</label>
+          <input id="risk-saat" type="time" value="07:00" step="3600" />
+          <div class="rota-kontrol">
+            <label for="rota-kaynagi">Köyden hastaneye rota</label>
+            <select id="rota-kaynagi">
+              <option value="">Köy seçin</option>
+            </select>
+            <select id="rota-arac" aria-label="Araç türü">
+              <option value="standart">Standart araç</option>
+              <option value="4x4">4x4 / ambulans</option>
+            </select>
+            <button id="btn-rota-bul" class="btn-kucuk">Rota bul</button>
+            <div id="rota-sonuc" role="status" aria-live="polite">Saat seçip köyden hastaneye rota hesaplayın.</div>
+          </div>
+        </div>
         <div id="harita"></div>
         <div id="harita-3d" class="gizli"></div>
         <div id="ipucu-3d" class="ipucu-3d gizli">Sağ tık / Ctrl+Sürükle: 3D Eğ &amp; Döndür · Tıkla: Seç</div>

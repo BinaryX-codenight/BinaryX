@@ -19,9 +19,14 @@ const DURUM_ETIKET = {
 
 const state = {
   yerlesimler: [],
+  tumYerlesimler: [],
   yollar: [],
+  riskler: [],
+  riskById: {},
   haritaYerlesimSozluk: {},
   ulasilamayanIdler: new Set(),
+  rotaYolIdleri: new Set(),
+  saat: "07",
   seciliTip: null, // 'yerlesim' | 'yol'
   seciliId: null,
   haritaOdaklandi: false,
@@ -33,6 +38,11 @@ let map3d = null;
 let map3dHazir = false;
 let popup3d = null;
 let merkezEtiketleri3d = [];
+
+function riskliYol(yol) {
+  const risk = state.riskById[yol.id];
+  return risk ? { ...yol, durum: risk.durum, skor: risk.skor } : yol;
+}
 
 // Leaflet harita kurulumu
 const harita = L.map("harita").setView([38.4, 42.1], 10);
@@ -51,6 +61,59 @@ function toastGoster(mesaj, hata = false) {
   el.textContent = mesaj;
   kutu.appendChild(el);
   setTimeout(() => el.remove(), 4000);
+}
+
+async function riskSaatiniDegistir() {
+  const secim = document.getElementById("risk-saat").value;
+  const [saat, dakika] = secim.split(":");
+  if (dakika !== "00") {
+    toastGoster("Saatlik senaryo için dakika 00 olmalıdır.", true);
+    document.getElementById("risk-saat").value = `${state.saat}:00`;
+    return;
+  }
+
+  try {
+    const riskSonucu = await apiGet(`/api/riskler?saat=${encodeURIComponent(saat)}`);
+    state.saat = saat;
+    state.riskler = riskSonucu.yollar;
+    state.riskById = Object.fromEntries(state.riskler.map((yol) => [yol.id, yol]));
+    ozetGuncelle(state.tumYerlesimler, state.riskler);
+    await yollariYukle();
+    if (state.seciliTip === "yol" && state.seciliId) await yolSec(state.seciliId, false);
+    if (document.getElementById("rota-kaynagi").value) await rotaBul();
+  } catch (err) {
+    toastGoster(err.message, true);
+    document.getElementById("risk-saat").value = `${state.saat}:00`;
+  }
+}
+
+async function rotaBul() {
+  const kaynak = document.getElementById("rota-kaynagi").value;
+  const sonucKutusu = document.getElementById("rota-sonuc");
+  if (!kaynak) {
+    toastGoster("Önce bir köy seçin.", true);
+    return;
+  }
+
+  const qs = new URLSearchParams({
+    baslangic: kaynak,
+    arac: document.getElementById("rota-arac").value,
+    saat: state.saat,
+  });
+  try {
+    const sonuc = await apiGet(`/api/rota?${qs.toString()}`);
+    state.rotaYolIdleri = new Set(sonuc.yollar);
+    if (sonuc.durum === "ULASILAMAZ") {
+      sonucKutusu.textContent = `${kaynak} için ${state.saat}:00 saatinde hastaneye ulaşılabilir rota yok.`;
+    } else {
+      const hedef = state.haritaYerlesimSozluk[sonuc.hedef]?.ad || sonuc.hedef;
+      sonucKutusu.textContent = `${kaynak} → ${hedef} · maliyet ${sonuc.maliyet} · ${sonuc.yollar.join(" → ")}`;
+    }
+    haritayiCiz();
+    if (state.gorunum === "3d") harita3DGuncelle();
+  } catch (err) {
+    toastGoster(err.message, true);
+  }
 }
 
 async function apiGet(url) {
@@ -101,6 +164,8 @@ function haritayiCiz() {
     const s = state.haritaYerlesimSozluk[yol.bitis];
     if (!b || !s) continue;
 
+    const guncelYol = riskliYol(yol);
+    const rotaUzerinde = state.rotaYolIdleri.has(yol.id);
     const secili = state.seciliTip === "yol" && state.seciliId === yol.id;
     const cizgi = L.polyline(
       [
@@ -108,13 +173,15 @@ function haritayiCiz() {
         [s.lat, s.lon],
       ],
       {
-        color: DURUM_RENK[yol.durum] || "#94a3b8",
-        weight: secili ? 7 : 4,
+        color: rotaUzerinde ? "#7cc4ff" : DURUM_RENK[guncelYol.durum] || "#94a3b8",
+        weight: rotaUzerinde || secili ? 7 : 4,
         opacity: secili ? 1 : 0.85,
+        dashArray: rotaUzerinde ? "8 6" : null,
       }
     );
 
-    cizgi.bindTooltip(`${yol.id}: ${b.ad} ↔ ${s.ad} (${DURUM_ETIKET[yol.durum] || yol.durum}, ${yol.uzunluk_km} km)`);
+    const skorMetni = guncelYol.skor == null ? "" : `, risk ${guncelYol.skor}`;
+    cizgi.bindTooltip(`${yol.id}: ${b.ad} ↔ ${s.ad} (${DURUM_ETIKET[guncelYol.durum] || guncelYol.durum}${skorMetni}, ${yol.uzunluk_km} km)`);
     cizgi.on("click", () => yolSec(yol.id));
     cizgi.addTo(yolKatmani);
   }
@@ -206,6 +273,8 @@ function yolGeoJsonOlustur() {
     const b = state.haritaYerlesimSozluk[yol.baslangic];
     const s = state.haritaYerlesimSozluk[yol.bitis];
     if (!b || !s) continue;
+    const guncelYol = riskliYol(yol);
+    const rotaUzerinde = state.rotaYolIdleri.has(yol.id);
     features.push({
       type: "Feature",
       geometry: {
@@ -217,10 +286,11 @@ function yolGeoJsonOlustur() {
       },
       properties: {
         id: yol.id,
-        durum: yol.durum,
-        renk: DURUM_RENK[yol.durum] || "#94a3b8",
+        durum: guncelYol.durum,
+        skor: guncelYol.skor,
+        renk: rotaUzerinde ? "#7cc4ff" : DURUM_RENK[guncelYol.durum] || "#94a3b8",
         secili: state.seciliTip === "yol" && state.seciliId === yol.id,
-        etiket: `${yol.id}: ${b.ad} ↔ ${s.ad} (${DURUM_ETIKET[yol.durum] || yol.durum}, ${yol.uzunluk_km} km, Max ${yol.en_yuksek_rakim_m} m)`,
+        etiket: `${yol.id}: ${b.ad} ↔ ${s.ad} (${DURUM_ETIKET[guncelYol.durum] || guncelYol.durum}, risk ${guncelYol.skor}, ${yol.uzunluk_km} km, Max ${yol.en_yuksek_rakim_m} m)`,
       },
     });
   }
@@ -319,7 +389,7 @@ function harita3DKur() {
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["get", "renk"],
-        "line-width": ["case", ["==", ["get", "secili"], true], 7, 4.5],
+        "line-width": ["case", ["==", ["get", "secili"], true], 7, ["==", ["get", "renk"], "#7cc4ff"], 7, 4.5],
         "line-opacity": 0.95,
       },
     });
@@ -451,11 +521,13 @@ async function yollariYukle(odakla = false) {
   const hava = document.getElementById("filtre-hava").value;
 
   const qs = new URLSearchParams();
-  if (durum) qs.set("durum", durum);
   if (tip) qs.set("tip", tip);
   if (hava) qs.set("hava_bolgesi", hava);
 
-  state.yollar = await apiGet(`/api/yollar?${qs.toString()}`);
+  const bulunanYollar = await apiGet(`/api/yollar?${qs.toString()}`);
+  state.yollar = durum
+    ? bulunanYollar.filter((yol) => riskliYol(yol).durum === durum)
+    : bulunanYollar;
   yolListesiCiz();
   haritayiCiz();
   if (odakla) haritaOdakla(true);
@@ -513,7 +585,8 @@ function yolListesiCiz() {
     return;
   }
   kutu.innerHTML = state.yollar
-    .map((y) => {
+    .map((yol) => {
+      const y = riskliYol(yol);
       const b = state.haritaYerlesimSozluk[y.baslangic]?.ad || y.baslangic;
       const s = state.haritaYerlesimSozluk[y.bitis]?.ad || y.bitis;
       return `
@@ -524,7 +597,7 @@ function yolListesiCiz() {
           <span class="rozet ${DURUM_SINIF[y.durum] || ""}">${DURUM_ETIKET[y.durum] || y.durum}</span>
         </div>
         <div class="oge-alt">
-          ${y.uzunluk_km} km · ${y.tip} · Hava: ${y.hava_bolgesi} · Max Rakım: ${y.en_yuksek_rakim_m} m
+          ${y.uzunluk_km} km · ${y.tip} · Hava: ${y.hava_bolgesi} · Max Rakım: ${y.en_yuksek_rakim_m} m${y.skor == null ? "" : ` · Risk ${y.skor} (saat ${state.saat}:00)`}
         </div>
       </div>`;
     })
@@ -602,6 +675,7 @@ async function yolSec(id, kameraOdakla = true) {
   haritayiCiz();
 
   const yol = await apiGet(`/api/yollar/${id}`);
+  const guncelYol = riskliYol(yol);
   const b = state.haritaYerlesimSozluk[yol.baslangic];
   const s = state.haritaYerlesimSozluk[yol.bitis];
   if (b && s && kameraOdakla) {
@@ -631,7 +705,8 @@ async function yolSec(id, kameraOdakla = true) {
     <div class="detay-baslik">
       <h2>Yol ${yol.id}: ${b ? b.ad : yol.baslangic} ↔ ${s ? s.ad : yol.bitis}</h2>
       <div>
-        <span class="rozet ${DURUM_SINIF[yol.durum] || ""}">${DURUM_ETIKET[yol.durum] || yol.durum}</span>
+        <span class="rozet ${DURUM_SINIF[guncelYol.durum] || ""}">${DURUM_ETIKET[guncelYol.durum] || guncelYol.durum}</span>
+        ${guncelYol.skor == null ? "" : `<span class="rozet">Saat ${state.saat}:00 · Risk ${guncelYol.skor}</span>`}
         <span class="rozet">${yol.uzunluk_km} km</span>
         <span class="rozet">${yol.tip}</span>
         <span class="rozet">Hava: ${yol.hava_bolgesi}</span>
@@ -720,17 +795,29 @@ async function tekYolSifirla(yolId) {
 }
 
 async function tumVeriyiTazele() {
-  const [tumYerlesimler, tumYollar, erisim] = await Promise.all([
+  const [tumYerlesimler, erisim, riskSonucu] = await Promise.all([
     apiGet("/api/yerlesimler"),
-    apiGet("/api/yollar"),
     apiGet("/api/erisim-analizi"),
+    apiGet(`/api/riskler?saat=${state.saat}`),
   ]);
+  state.tumYerlesimler = tumYerlesimler;
+  state.riskler = riskSonucu.yollar;
+  state.riskById = Object.fromEntries(state.riskler.map((yol) => [yol.id, yol]));
   state.haritaYerlesimSozluk = Object.fromEntries(tumYerlesimler.map((y) => [y.id, y]));
+  const rotaSecimi = document.getElementById("rota-kaynagi");
+  const oncekiRotaKaynak = rotaSecimi.value;
+  rotaSecimi.replaceChildren(new Option("Köy seçin", ""));
+  tumYerlesimler
+    .filter((yerlesim) => yerlesim.tur === "koy")
+    .forEach((yerlesim) => rotaSecimi.add(new Option(`${yerlesim.ad} (${yerlesim.id})`, yerlesim.id)));
+  if ([...rotaSecimi.options].some((option) => option.value === oncekiRotaKaynak)) {
+    rotaSecimi.value = oncekiRotaKaynak;
+  }
   state.ulasilamayanIdler = new Set(erisim.ulasilamayan_koyler.map((k) => k.id));
   document.getElementById("ozet-erisim").textContent =
     `Ulaşılamayan: ${erisim.ulasilamayan_koy_sayisi} Köy (${erisim.ulasilamayan_toplam_nufus} Nüfus)`;
-  ozetGuncelle(tumYerlesimler, tumYollar);
-  filtreSecenekleriniDoldur(tumYerlesimler, tumYollar);
+  ozetGuncelle(tumYerlesimler, state.riskler);
+  filtreSecenekleriniDoldur(tumYerlesimler, state.riskler);
   await Promise.all([yerlesimleriYukle(), yollariYukle(), gecmisiYukle()]);
 
   // Eger altta secili bir yol veya yerlesim aciksa, guncel durumu hemen orada da yenile
@@ -760,6 +847,8 @@ document.getElementById("filtre-ilce").addEventListener("change", () => yerlesim
 ["filtre-durum", "filtre-tip", "filtre-hava"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => yollariYukle(true));
 });
+document.getElementById("risk-saat").addEventListener("change", riskSaatiniDegistir);
+document.getElementById("btn-rota-bul").addEventListener("click", rotaBul);
 
 document.getElementById("btn-kapatma-uygula").addEventListener("click", async () => {
   try {

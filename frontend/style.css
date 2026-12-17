@@ -306,6 +306,47 @@ textarea {
   font-weight: 600;
 }
 
+.harita-senaryo-kontrol {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  z-index: 600;
+  width: min(340px, calc(100% - 24px));
+  padding: 10px;
+  background: rgba(11, 18, 32, 0.94);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.harita-senaryo-kontrol label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--mute);
+  font-size: 12px;
+}
+
+.harita-senaryo-kontrol input,
+.harita-senaryo-kontrol select {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+}
+
+.rota-kontrol {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.rota-kontrol #btn-rota-bul {
+  width: 100%;
+}
+
+#rota-sonuc {
+  margin-top: 6px;
+  color: var(--mute);
+  font-size: 12px;
+}
+
 .ipucu-3d {
   position: absolute;
   top: 12px;
