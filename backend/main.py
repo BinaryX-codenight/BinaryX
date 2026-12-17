@@ -25,6 +25,8 @@ from backend.models import (
     GECERLI_TIPLER,
     DurumGuncelleIstek,
 )
+from backend.risk import load_weather_index, score_roads, weather_for
+from backend.rota import en_yakin_hastane
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -43,8 +45,14 @@ def _row_to_yerlesim(row) -> dict:
     }
 
 
-def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> FastAPI:
+def create_app(
+    db_path: Path = DEFAULT_DB_PATH,
+    auto_import: bool = True,
+    hava_path: Path = DATA_DIR / "hava.json",
+) -> FastAPI:
     """FastAPI uygulamasini olusturur ve tum REST endpoint'lerini baglar."""
+
+    hava_index = load_weather_index(hava_path)
 
     # Uygulama olusturulurken tablolar kurulur ve data/ altindaki JSON dosyalari ice aktarilir
     init_db(db_path)
@@ -176,6 +184,49 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
             "ulasilamayan_koyler": ulasilamayan,
             "ulasilamayan_toplam_nufus": sum(k["nufus"] or 0 for k in ulasilamayan),
         }
+
+    @app.get("/hava")
+    @app.get("/api/hava")
+    def hava_bilgisi(ilce: str = Query(min_length=1), saat: int = Query(ge=0, le=23)):
+        kayit = weather_for(hava_index, ilce, saat)
+        if kayit is None:
+            raise HTTPException(status_code=404, detail=f"{ilce} icin {saat:02d}:00 hava verisi bulunamadi.")
+        return kayit
+
+    @app.get("/riskler")
+    @app.get("/api/riskler")
+    def yol_riskleri(saat: int = Query(default=7, ge=0, le=23)):
+        with get_connection(db_path) as conn:
+            yollar = [dict(row) for row in conn.execute("SELECT * FROM yollar ORDER BY id ASC").fetchall()]
+        try:
+            scored = score_roads(yollar, hava_index, saat)
+        except ValueError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {"saat": f"{saat:02d}", "yollar": scored}
+
+    @app.get("/rota")
+    @app.get("/api/rota")
+    def guvenli_rota(
+        baslangic: str = Query(min_length=1),
+        arac: str = Query(),
+        saat: int = Query(ge=0, le=23),
+    ):
+        with get_connection(db_path) as conn:
+            yerlesimler = [_row_to_yerlesim(row) for row in conn.execute("SELECT * FROM yerlesimler").fetchall()]
+            yollar = [dict(row) for row in conn.execute("SELECT * FROM yollar ORDER BY id ASC").fetchall()]
+
+        if not any(yerlesim["id"] == baslangic for yerlesim in yerlesimler):
+            raise HTTPException(status_code=404, detail=f"Yerlesim bulunamadi: {baslangic}")
+
+        try:
+            riskli_yollar = score_roads(yollar, hava_index, saat)
+        except ValueError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        try:
+            sonuc = en_yakin_hastane(baslangic, yerlesimler, riskli_yollar, arac)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {**sonuc, "saat": f"{saat:02d}"}
 
     @app.get("/api/yerlesimler")
     def yerlesim_listesi(
