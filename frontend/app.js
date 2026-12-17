@@ -21,6 +21,7 @@ const state = {
   yerlesimler: [],
   yollar: [],
   haritaYerlesimSozluk: {},
+  ulasilamayanIdler: new Set(),
   seciliTip: null, // 'yerlesim' | 'yol'
   seciliId: null,
   haritaOdaklandi: false,
@@ -118,21 +119,24 @@ function haritayiCiz() {
     cizgi.addTo(yolKatmani);
   }
 
-  // 2) Yerlesimler: hastaneli ilce merkezleri mavi ve buyuk, koyler acik renkli daire olarak cizilir
+  // 2) Yerlesimler: hastaneli ilce merkezleri mavi, ulasilamayan koyler kirmizi, diger koyler acik renkli
   for (const y of state.yerlesimler) {
     noktalar.push([y.lat, y.lon]);
     const merkezMi = y.tur === "merkez";
+    const ulasilamayanMi = state.ulasilamayanIdler.has(y.id);
     const secili = state.seciliTip === "yerlesim" && state.seciliId === y.id;
 
     const isaret = L.circleMarker([y.lat, y.lon], {
-      radius: merkezMi ? (secili ? 11 : 8) : (secili ? 8 : 5),
-      color: secili ? "#ffffff" : merkezMi ? "#ffffff" : "#94a3b8",
-      weight: secili ? 3 : merkezMi ? 2 : 1,
-      fillColor: merkezMi ? "#3d8bd9" : "#e2e8f0",
+      radius: merkezMi ? (secili ? 11 : 8) : (secili ? 8 : ulasilamayanMi ? 7 : 5),
+      color: secili ? "#ffffff" : ulasilamayanMi ? "#ff6b6b" : merkezMi ? "#ffffff" : "#94a3b8",
+      weight: secili ? 3 : merkezMi || ulasilamayanMi ? 2 : 1,
+      fillColor: merkezMi ? "#3d8bd9" : ulasilamayanMi ? "#ff6b6b" : "#e2e8f0",
       fillOpacity: 0.95,
     });
 
-    const etiket = merkezMi ? `${y.ad} (Hastane)` : `${y.ad} (${y.ilce})`;
+    const etiket = merkezMi
+      ? `${y.ad} (Hastane)`
+      : `${y.ad} (${y.ilce})${ulasilamayanMi ? " · HASTANEYE ULAŞIM YOK!" : ""}`;
     isaret.bindTooltip(etiket);
     isaret.on("click", () => yerlesimSec(y.id));
     isaret.addTo(yerlesimKatmani);
@@ -689,11 +693,15 @@ async function durumKaydet(event, yolId) {
 }
 
 async function tumVeriyiTazele() {
-  const [tumYerlesimler, tumYollar] = await Promise.all([
+  const [tumYerlesimler, tumYollar, erisim] = await Promise.all([
     apiGet("/api/yerlesimler"),
     apiGet("/api/yollar"),
+    apiGet("/api/erisim-analizi"),
   ]);
   state.haritaYerlesimSozluk = Object.fromEntries(tumYerlesimler.map((y) => [y.id, y]));
+  state.ulasilamayanIdler = new Set(erisim.ulasilamayan_koyler.map((k) => k.id));
+  document.getElementById("ozet-erisim").textContent =
+    `Ulaşılamayan: ${erisim.ulasilamayan_koy_sayisi} Köy (${erisim.ulasilamayan_toplam_nufus} Nüfus)`;
   ozetGuncelle(tumYerlesimler, tumYollar);
   filtreSecenekleriniDoldur(tumYerlesimler, tumYollar);
   await Promise.all([yerlesimleriYukle(), yollariYukle(), gecmisiYukle()]);
@@ -717,6 +725,18 @@ document.getElementById("filtre-ilce").addEventListener("change", () => yerlesim
 });
 ["filtre-durum", "filtre-tip", "filtre-hava"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => yollariYukle(true));
+});
+
+document.getElementById("btn-kapatma-uygula").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/kapatma-uygula", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Kapatma uygulanamadı");
+    toastGoster(`${data.guncellenenler.length} yol kapatıldı (${data.kaynak}).`);
+    await tumVeriyiTazele();
+  } catch (err) {
+    toastGoster(err.message, true);
+  }
 });
 
 document.getElementById("btn-ice-aktar").addEventListener("click", async () => {

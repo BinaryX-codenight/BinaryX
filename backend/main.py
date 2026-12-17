@@ -1,14 +1,16 @@
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.db import DEFAULT_DB_PATH, get_connection, import_json_data, init_db
+from backend.db import DATA_DIR, DEFAULT_DB_PATH, apply_closure_list, get_connection, import_json_data, init_db
 from backend.models import (
     GECERLI_DURUMLAR,
     GECERLI_SIRALAMA_ALANLARI,
@@ -80,6 +82,61 @@ def create_app(db_path: Path = DEFAULT_DB_PATH, auto_import: bool = True) -> Fas
     def json_ice_aktar(force: bool = False):
         init_db(db_path)
         return import_json_data(db_path, force=force)
+
+    @app.post("/api/kapatma-uygula")
+    def kapatma_uygula(kapatma_data: Optional[dict] = Body(default=None)):
+        """Toplu kapatma JSON verisini uygular; govde bos ise data/S1_kapatma_listesi.json kullanir."""
+        if kapatma_data is None:
+            dosya = DATA_DIR / "S1_kapatma_listesi.json"
+            if not dosya.exists():
+                raise HTTPException(status_code=404, detail="S1_kapatma_listesi.json bulunamadi.")
+            kapatma_data = json.loads(dosya.read_text(encoding="utf-8"))
+
+        if not isinstance(kapatma_data.get("kapatilan_yollar"), list):
+            raise HTTPException(status_code=400, detail="Gecersiz kapatma verisi: 'kapatilan_yollar' listesi gerekli.")
+
+        sonuc = apply_closure_list(
+            kapatma_data=kapatma_data,
+            db_path=db_path,
+            zaman_iso=datetime.now(timezone.utc).isoformat(),
+        )
+        return sonuc
+
+    @app.get("/api/erisim-analizi")
+    def hastane_erisim_analizi():
+        """Kapali olmayan yollari (acik + riskli) kullanarak hastaneye ulasamayan koyleri hesaplar."""
+        with get_connection(db_path) as conn:
+            yerlesimler = [_row_to_yerlesim(r) for r in conn.execute("SELECT * FROM yerlesimler ORDER BY id ASC").fetchall()]
+            yollar = [dict(r) for r in conn.execute("SELECT * FROM yollar").fetchall()]
+
+        # Kapali yollar gecilemez, acik ve riskli yollar gecilebilir sayilir
+        komsuluk = defaultdict(list)
+        for y in yollar:
+            if y["durum"] != "kapali":
+                komsuluk[y["baslangic"]].append(y["bitis"])
+                komsuluk[y["bitis"]].append(y["baslangic"])
+
+        # Tum hastanelerden BFS baslatarak ulasilabilen tum yerlesimleri bul
+        hastane_idleri = [y["id"] for y in yerlesimler if y["hastane"]]
+        ziyaret = set(hastane_idleri)
+        kuyruk = deque(hastane_idleri)
+        while kuyruk:
+            su_an = kuyruk.popleft()
+            for komsu in komsuluk[su_an]:
+                if komsu not in ziyaret:
+                    ziyaret.add(komsu)
+                    kuyruk.append(komsu)
+
+        koyler = [y for y in yerlesimler if y["tur"] == "koy"]
+        ulasilamayan = [k for k in koyler if k["id"] not in ziyaret]
+        ulasabilen = [k for k in koyler if k["id"] in ziyaret]
+
+        return {
+            "ulasabilen_koy_sayisi": len(ulasabilen),
+            "ulasilamayan_koy_sayisi": len(ulasilamayan),
+            "ulasilamayan_koyler": ulasilamayan,
+            "ulasilamayan_toplam_nufus": sum(k["nufus"] or 0 for k in ulasilamayan),
+        }
 
     @app.get("/api/yerlesimler")
     def yerlesim_listesi(

@@ -170,3 +170,28 @@ def test_yol_durumu_guncelleme_ve_gecmis(tmp_path: Path):
     gecmis_res = client.get("/api/yollar/Y01/gecmis")
     assert gecmis_res.status_code == 200
     assert len(gecmis_res.json()) == 1
+
+
+def test_kapatma_uygula_ve_erisim_analizi(tmp_path: Path):
+    client = _client_kur(tmp_path)
+
+    # Baslangicta Y03 (K02-M02) kapali ama M01-K01-K02 uzerinden K02 hastaneye ulasabilir
+    analiz_ilk = client.get("/api/erisim-analizi").json()
+    assert analiz_ilk["ulasilamayan_koy_sayisi"] == 0
+
+    # Y01 (M01-K01) kapatilirsa K01 ve K02'nin hastaneye erisimi kesilir
+    res = client.post(
+        "/api/kapatma-uygula",
+        json={
+            "kapatilan_yollar": ["Y01"],
+            "kaynak": "AKOM Test",
+            "not": "Firtina nedeniyle kapali",
+            "yayin_zamani": "2027-01-15T21:30",
+        },
+    )
+    assert res.status_code == 200
+    assert len(res.json()["guncellenenler"]) == 1
+
+    analiz_son = client.get("/api/erisim-analizi").json()
+    assert {k["id"] for k in analiz_son["ulasilamayan_koyler"]} == {"K01", "K02"}
+    assert analiz_son["ulasilamayan_toplam_nufus"] == 640 + 920

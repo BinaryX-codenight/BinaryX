@@ -158,3 +158,42 @@ def import_json_data(
             "yerlesim_sayisi": len(merkezler) + len(koyler),
             "yol_sayisi": len(yol_listesi),
         }
+
+
+def apply_closure_list(
+    kapatma_data: dict,
+    db_path: Path = DEFAULT_DB_PATH,
+    zaman_iso: str = "",
+) -> dict:
+    """Toplu kapatma listesindeki yollari 'kapali' yapar ve gecmise kaydeder."""
+    yol_idleri = kapatma_data.get("kapatilan_yollar", [])
+    kaynak = str(kapatma_data.get("kaynak") or "AKOM").strip()
+    gerekce = str(kapatma_data.get("not") or "Toplu kapatma listesi").strip()
+    ne_zaman = str(kapatma_data.get("yayin_zamani") or zaman_iso).strip()
+
+    guncellenenler = []
+    bulunamayanlar = []
+
+    with get_connection(db_path) as conn:
+        for yol_id in yol_idleri:
+            mevcut = conn.execute("SELECT durum FROM yollar WHERE id = ?", (yol_id,)).fetchone()
+            if not mevcut:
+                bulunamayanlar.append(yol_id)
+                continue
+
+            eski_durum = mevcut["durum"]
+            conn.execute("UPDATE yollar SET durum = 'kapali' WHERE id = ?", (yol_id,))
+            conn.execute(
+                """
+                INSERT INTO yol_durum_gecmisi (yol_id, kim, ne_zaman, eski_durum, yeni_durum, gerekce)
+                VALUES (?, ?, ?, ?, 'kapali', ?)
+                """,
+                (yol_id, kaynak, ne_zaman, eski_durum, gerekce),
+            )
+            guncellenenler.append({"id": yol_id, "eski_durum": eski_durum, "yeni_durum": "kapali"})
+
+    return {
+        "guncellenenler": guncellenenler,
+        "bulunamayanlar": bulunamayanlar,
+        "kaynak": kaynak,
+    }
