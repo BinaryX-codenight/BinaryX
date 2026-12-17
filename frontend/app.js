@@ -139,13 +139,59 @@ function haritayiCiz() {
   }
 
   if (!state.haritaOdaklandi && noktalar.length > 0) {
-    harita.fitBounds(noktalar, { padding: [30, 30] });
+    haritaOdakla();
     state.haritaOdaklandi = true;
   }
 
   // 3D uydu gorunumu aktifse GeoJSON katmanlarini da guncelle
   if (state.gorunum === "3d") {
     harita3DGuncelle();
+  }
+}
+
+// Gorunur yerlesim veya filtrelenmis yollara gore haritanin sinirlarini otomatik odaklar
+function haritaOdakla(yolOdakli = false) {
+  let noktalar = [];
+
+  if (yolOdakli && state.yollar.length > 0) {
+    for (const yol of state.yollar) {
+      const b = state.haritaYerlesimSozluk[yol.baslangic];
+      const s = state.haritaYerlesimSozluk[yol.bitis];
+      if (b) noktalar.push([b.lat, b.lon]);
+      if (s) noktalar.push([s.lat, s.lon]);
+    }
+  } else {
+    noktalar = state.yerlesimler.map((y) => [y.lat, y.lon]);
+  }
+
+  if (!noktalar.length) {
+    noktalar = Object.values(state.haritaYerlesimSozluk).map((y) => [y.lat, y.lon]);
+  }
+  if (!noktalar.length) return;
+
+  const lats = noktalar.map((p) => p[0]);
+  const lons = noktalar.map((p) => p[1]);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLon = Math.min(...lons);
+  const maxLon = Math.max(...lons);
+
+  if (state.gorunum === "2d") {
+    harita.fitBounds(
+      [
+        [minLat, minLon],
+        [maxLat, maxLon],
+      ],
+      { padding: [35, 35], maxZoom: 12 }
+    );
+  } else if (map3d && map3dHazir) {
+    map3d.fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      { padding: 65, maxZoom: 11.5, pitch: 62, bearing: -20, duration: 800 }
+    );
   }
 }
 
@@ -323,7 +369,16 @@ function harita3DKur() {
     });
 
     harita3DGuncelle();
+    haritaOdakla(yolFiltresiAktifMi());
   });
+}
+
+function yolFiltresiAktifMi() {
+  return Boolean(
+    document.getElementById("filtre-durum").value ||
+      document.getElementById("filtre-tip").value ||
+      document.getElementById("filtre-hava").value
+  );
 }
 
 function harita3DGuncelle() {
@@ -353,7 +408,6 @@ function gorunumDegistir(mod) {
   const harita2d = document.getElementById("harita");
   const harita3d = document.getElementById("harita-3d");
   const ipucu3d = document.getElementById("ipucu-3d");
-  const btnSifirla = document.getElementById("btn-3d-sifirla");
 
   document.getElementById("btn-2d").classList.toggle("aktif", mod === "2d");
   document.getElementById("btn-3d").classList.toggle("aktif", mod === "3d");
@@ -361,16 +415,19 @@ function gorunumDegistir(mod) {
   harita2d.classList.toggle("gizli", mod !== "2d");
   harita3d.classList.toggle("gizli", mod !== "3d");
   ipucu3d.classList.toggle("gizli", mod !== "3d");
-  btnSifirla.classList.toggle("gizli", mod !== "3d");
 
   if (mod === "2d") {
-    setTimeout(() => harita.invalidateSize(), 50);
+    setTimeout(() => {
+      harita.invalidateSize();
+      haritaOdakla(yolFiltresiAktifMi());
+    }, 50);
   } else {
     harita3DKur();
+    if (map3dHazir) haritaOdakla(yolFiltresiAktifMi());
   }
 }
 
-async function yerlesimleriYukle() {
+async function yerlesimleriYukle(odakla = false) {
   const ilce = document.getElementById("filtre-ilce").value;
   const sirala = document.getElementById("sirala-alan").value;
   const yon = document.getElementById("sirala-yon").value;
@@ -381,9 +438,10 @@ async function yerlesimleriYukle() {
   state.yerlesimler = await apiGet(`/api/yerlesimler?${qs.toString()}`);
   yerlesimListesiCiz();
   haritayiCiz();
+  if (odakla) haritaOdakla(false);
 }
 
-async function yollariYukle() {
+async function yollariYukle(odakla = false) {
   const durum = document.getElementById("filtre-durum").value;
   const tip = document.getElementById("filtre-tip").value;
   const hava = document.getElementById("filtre-hava").value;
@@ -396,6 +454,7 @@ async function yollariYukle() {
   state.yollar = await apiGet(`/api/yollar?${qs.toString()}`);
   yolListesiCiz();
   haritayiCiz();
+  if (odakla) haritaOdakla(true);
 }
 
 async function gecmisiYukle() {
@@ -651,12 +710,13 @@ document.querySelectorAll(".sekme").forEach((btn) => {
   });
 });
 
-// Filtre dinleyicileri
-["filtre-ilce", "sirala-alan", "sirala-yon"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", yerlesimleriYukle);
+// Filtre dinleyicileri (filtre degisince harita otomatik yeni sonuclara odaklanir)
+document.getElementById("filtre-ilce").addEventListener("change", () => yerlesimleriYukle(true));
+["sirala-alan", "sirala-yon"].forEach((id) => {
+  document.getElementById(id).addEventListener("change", () => yerlesimleriYukle(false));
 });
 ["filtre-durum", "filtre-tip", "filtre-hava"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", yollariYukle);
+  document.getElementById(id).addEventListener("change", () => yollariYukle(true));
 });
 
 document.getElementById("btn-ice-aktar").addEventListener("click", async () => {
@@ -679,14 +739,10 @@ window.yerlesimSec = yerlesimSec;
 window.yolSec = yolSec;
 window.durumKaydet = durumKaydet;
 
-// 2D / 3D uydu gorunum dugmeleri
+// 2D / 3D uydu gorunum ve otomatik odaklama dugmeleri
 document.getElementById("btn-2d").addEventListener("click", () => gorunumDegistir("2d"));
 document.getElementById("btn-3d").addEventListener("click", () => gorunumDegistir("3d"));
-document.getElementById("btn-3d-sifirla").addEventListener("click", () => {
-  if (map3d) {
-    map3d.flyTo({ center: [42.26, 38.49], zoom: 9.6, pitch: 62, bearing: -20, duration: 900 });
-  }
-});
+document.getElementById("btn-odakla").addEventListener("click", () => haritaOdakla(yolFiltresiAktifMi()));
 window.addEventListener("resize", () => {
   if (state.gorunum === "3d" && map3d) map3d.resize();
 });
