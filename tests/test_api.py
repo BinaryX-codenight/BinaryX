@@ -1,0 +1,172 @@
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.db import import_json_data, init_db
+from backend.main import create_app
+
+
+def _ornek_veri_olustur(data_dir: Path) -> tuple[Path, Path]:
+    yerlesimler = {
+        "merkezler": [
+            {
+                "id": "M01",
+                "ad": "Bitlis Merkez",
+                "ilce": "Merkez",
+                "rakim_m": 1545,
+                "lat": 38.4006,
+                "lon": 42.1095,
+                "hastane": True,
+                "nufus": 52000,
+            },
+            {
+                "id": "M02",
+                "ad": "Tatvan",
+                "ilce": "Tatvan",
+                "rakim_m": 1650,
+                "lat": 38.4917,
+                "lon": 42.2814,
+                "hastane": True,
+                "nufus": 78000,
+            },
+        ],
+        "koyler": [
+            {
+                "id": "K01",
+                "ad": "Yolalan",
+                "ilce": "Merkez",
+                "rakim_m": 1820,
+                "lat": 38.35,
+                "lon": 42.05,
+                "nufus": 640,
+            },
+            {
+                "id": "K02",
+                "ad": "Kavakbasi",
+                "ilce": "Tatvan",
+                "rakim_m": 1710,
+                "lat": 38.45,
+                "lon": 42.20,
+                "nufus": 920,
+            },
+        ],
+    }
+    yollar = [
+        {
+            "id": "Y01",
+            "baslangic": "M01",
+            "bitis": "K01",
+            "uzunluk_km": 18.5,
+            "tip": "asfalt",
+            "en_yuksek_rakim_m": 1900,
+            "hava_bolgesi": "Merkez",
+            "durum": "acik",
+        },
+        {
+            "id": "Y02",
+            "baslangic": "K01",
+            "bitis": "K02",
+            "uzunluk_km": 12.0,
+            "tip": "toprak",
+            "en_yuksek_rakim_m": 2050,
+            "hava_bolgesi": "Tatvan",
+            "durum": "riskli",
+        },
+        {
+            "id": "Y03",
+            "baslangic": "K02",
+            "bitis": "M02",
+            "uzunluk_km": 9.4,
+            "tip": "stabilize",
+            "en_yuksek_rakim_m": 1750,
+            "hava_bolgesi": "Tatvan",
+            "durum": "kapali",
+        },
+    ]
+
+    yer_path = data_dir / "yerlesimler.json"
+    yol_path = data_dir / "yollar.json"
+    yer_path.write_text(json.dumps(yerlesimler), encoding="utf-8")
+    yol_path.write_text(json.dumps(yollar), encoding="utf-8")
+    return yer_path, yol_path
+
+
+def _client_kur(tmp_path: Path) -> TestClient:
+    db_path = tmp_path / "test.db"
+    yer_path, yol_path = _ornek_veri_olustur(tmp_path)
+    init_db(db_path)
+    import_json_data(db_path, yerlesimler_path=yer_path, yollar_path=yol_path)
+    app = create_app(db_path=db_path, auto_import=False)
+    return TestClient(app)
+
+
+def test_yerlesim_filtre_ve_siralama(tmp_path: Path):
+    client = _client_kur(tmp_path)
+
+    res = client.get("/api/yerlesimler", params={"ilce": "Merkez", "sirala": "rakim_m", "yon": "desc"})
+    assert res.status_code == 200
+    data = res.json()
+    assert [x["id"] for x in data] == ["K01", "M01"]
+
+    res_nufus = client.get("/api/yerlesimler", params={"sirala": "nufus", "yon": "asc"})
+    assert res_nufus.status_code == 200
+    assert [x["id"] for x in res_nufus.json()] == ["K01", "K02", "M01", "M02"]
+
+
+def test_yerlesim_detay_ve_komsular(tmp_path: Path):
+    client = _client_kur(tmp_path)
+
+    res = client.get("/api/yerlesimler/K01")
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["bagli_yollar"]) == 2
+    komsu_idler = {k["yerlesim"]["id"] for k in body["komsular"]}
+    assert komsu_idler == {"M01", "K02"}
+
+    assert client.get("/api/yerlesimler/YOK99").status_code == 404
+
+
+def test_yol_filtreleme(tmp_path: Path):
+    client = _client_kur(tmp_path)
+
+    res = client.get("/api/yollar", params={"durum": "kapali", "tip": "stabilize", "hava_bolgesi": "Tatvan"})
+    assert res.status_code == 200
+    assert [y["id"] for y in res.json()] == ["Y03"]
+
+    assert client.get("/api/yollar", params={"durum": "bozuk"}).status_code == 400
+
+
+def test_yol_durumu_guncelleme_ve_gecmis(tmp_path: Path):
+    client = _client_kur(tmp_path)
+
+    # Olmayan yol -> 404
+    res_404 = client.patch(
+        "/api/yollar/Y999/durum",
+        json={"yeni_durum": "kapali", "kim": "Ali", "gerekce": "Test"},
+    )
+    assert res_404.status_code == 404
+
+    # Gecersiz durum -> 400
+    res_400 = client.patch(
+        "/api/yollar/Y01/durum",
+        json={"yeni_durum": "buzlu", "kim": "Ali", "gerekce": "Test"},
+    )
+    assert res_400.status_code == 400
+
+    # Gecerli guncelleme -> 200 ve gecmise yazilir
+    res_ok = client.patch(
+        "/api/yollar/Y01/durum",
+        json={"yeni_durum": "riskli", "kim": "Operator Ayse", "gerekce": "Kar yagisi basladi"},
+    )
+    assert res_ok.status_code == 200
+    payload = res_ok.json()
+    assert payload["yol"]["durum"] == "riskli"
+    assert payload["gecmis_kaydi"]["eski_durum"] == "acik"
+    assert payload["gecmis_kaydi"]["yeni_durum"] == "riskli"
+    assert payload["gecmis_kaydi"]["kim"] == "Operator Ayse"
+    assert payload["gecmis_kaydi"]["gerekce"] == "Kar yagisi basladi"
+
+    gecmis_res = client.get("/api/yollar/Y01/gecmis")
+    assert gecmis_res.status_code == 200
+    assert len(gecmis_res.json()) == 1

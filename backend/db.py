@@ -1,0 +1,156 @@
+import json
+import sqlite3
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+DEFAULT_DB_PATH = BASE_DIR / "kis_kalkani.db"
+
+
+def get_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
+    """SQLite veritabani baglantisi olusturur ve satir erisimini sozluk gibi ayarlar."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
+    """Kalici tablolari olusturur."""
+    with get_connection(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS yerlesimler (
+                id TEXT PRIMARY KEY,
+                ad TEXT NOT NULL,
+                ilce TEXT NOT NULL,
+                tur TEXT NOT NULL CHECK (tur IN ('merkez', 'koy')),
+                rakim_m INTEGER NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                hastane INTEGER NOT NULL DEFAULT 0,
+                nufus INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS yollar (
+                id TEXT PRIMARY KEY,
+                baslangic TEXT NOT NULL,
+                bitis TEXT NOT NULL,
+                uzunluk_km REAL NOT NULL,
+                tip TEXT NOT NULL CHECK (tip IN ('asfalt', 'stabilize', 'toprak')),
+                en_yuksek_rakim_m INTEGER NOT NULL,
+                hava_bolgesi TEXT NOT NULL,
+                durum TEXT NOT NULL CHECK (durum IN ('acik', 'riskli', 'kapali')),
+                FOREIGN KEY (baslangic) REFERENCES yerlesimler(id),
+                FOREIGN KEY (bitis) REFERENCES yerlesimler(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS yol_durum_gecmisi (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                yol_id TEXT NOT NULL,
+                kim TEXT NOT NULL,
+                ne_zaman TEXT NOT NULL,
+                eski_durum TEXT NOT NULL,
+                yeni_durum TEXT NOT NULL,
+                gerekce TEXT NOT NULL,
+                FOREIGN KEY (yol_id) REFERENCES yollar(id)
+            );
+            """
+        )
+
+
+def import_json_data(
+    db_path: Path = DEFAULT_DB_PATH,
+    yerlesimler_path: Path = DATA_DIR / "yerlesimler.json",
+    yollar_path: Path = DATA_DIR / "yollar.json",
+    force: bool = False,
+) -> dict:
+    """yerlesimler.json ve yollar.json dosyalarini okuyup veritabanina yazar."""
+    if not yerlesimler_path.exists() or not yollar_path.exists():
+        return {"imported": False, "reason": "JSON dosyalari data/ klasorunde bulunamadi."}
+
+    with get_connection(db_path) as conn:
+        mevcut_yerlesim = conn.execute("SELECT COUNT(*) FROM yerlesimler").fetchone()[0]
+        mevcut_yol = conn.execute("SELECT COUNT(*) FROM yollar").fetchone()[0]
+        if not force and mevcut_yerlesim > 0 and mevcut_yol > 0:
+            return {
+                "imported": False,
+                "reason": "Veritabani zaten dolu.",
+                "yerlesim_sayisi": mevcut_yerlesim,
+                "yol_sayisi": mevcut_yol,
+            }
+
+        yerlesim_data = json.loads(yerlesimler_path.read_text(encoding="utf-8"))
+        yol_data = json.loads(yollar_path.read_text(encoding="utf-8"))
+
+        if force:
+            conn.execute("DELETE FROM yol_durum_gecmisi")
+            conn.execute("DELETE FROM yollar")
+            conn.execute("DELETE FROM yerlesimler")
+
+        merkezler = yerlesim_data.get("merkezler", [])
+        koyler = yerlesim_data.get("koyler", [])
+
+        for m in merkezler:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO yerlesimler
+                (id, ad, ilce, tur, rakim_m, lat, lon, hastane, nufus)
+                VALUES (?, ?, ?, 'merkez', ?, ?, ?, ?, ?)
+                """,
+                (
+                    m["id"],
+                    m["ad"],
+                    m["ilce"],
+                    int(m["rakim_m"]),
+                    float(m["lat"]),
+                    float(m["lon"]),
+                    1 if m.get("hastane", True) else 0,
+                    m.get("nufus"),
+                ),
+            )
+
+        for k in koyler:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO yerlesimler
+                (id, ad, ilce, tur, rakim_m, lat, lon, hastane, nufus)
+                VALUES (?, ?, ?, 'koy', ?, ?, ?, ?, ?)
+                """,
+                (
+                    k["id"],
+                    k["ad"],
+                    k["ilce"],
+                    int(k["rakim_m"]),
+                    float(k["lat"]),
+                    float(k["lon"]),
+                    1 if k.get("hastane", False) else 0,
+                    k.get("nufus"),
+                ),
+            )
+
+        yol_listesi = yol_data if isinstance(yol_data, list) else yol_data.get("yollar", [])
+        for y in yol_listesi:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO yollar
+                (id, baslangic, bitis, uzunluk_km, tip, en_yuksek_rakim_m, hava_bolgesi, durum)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    y["id"],
+                    y["baslangic"],
+                    y["bitis"],
+                    float(y["uzunluk_km"]),
+                    y["tip"],
+                    int(y["en_yuksek_rakim_m"]),
+                    y["hava_bolgesi"],
+                    y["durum"],
+                ),
+            )
+
+        return {
+            "imported": True,
+            "yerlesim_sayisi": len(merkezler) + len(koyler),
+            "yol_sayisi": len(yol_listesi),
+        }

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kış Kalkanı · Bitlis Karar Destek Sistemi</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="ust-bar">
+    <div class="marka">Kış <span>Kalkanı</span> <small>· Bitlis Ulaşım Karar Destek</small></div>
+    <div class="ozet-rozetler" id="ozet-rozetler">
+      <span class="rozet buz" id="ozet-yerlesim">0 Yerleşim</span>
+      <span class="rozet ok" id="ozet-acik">0 Açık</span>
+      <span class="rozet uyari" id="ozet-riskli">0 Riskli</span>
+      <span class="rozet kotu" id="ozet-kapali">0 Kapalı</span>
+    </div>
+    <div class="ust-aksiyon">
+      <a href="/docs" target="_blank" class="link-btn">API Docs</a>
+      <button id="btn-ice-aktar" class="btn-kucuk" title="data/ klasöründen JSON verilerini yeniden içe aktar">Veriyi Yenile</button>
+    </div>
+  </header>
+
+  <div id="bos-uyari" class="uyari-serit gizli">
+    Veritabanı şu an boş. <code>data/yerlesimler.json</code> ve <code>data/yollar.json</code> dosyalarını ekleyip
+    <strong>Veriyi Yenile</strong> butonuna basın.
+  </div>
+
+  <main class="duzen">
+    <!-- Sol Panel: Listeler ve Filtreler -->
+    <aside class="panel sol-panel">
+      <div class="sekmeler">
+        <button class="sekme aktif" data-sekme="yerlesimler">Yerleşimler</button>
+        <button class="sekme" data-sekme="yollar">Yollar</button>
+        <button class="sekme" data-sekme="gecmis">Geçmiş</button>
+      </div>
+
+      <!-- Yerlesimler Sekmesi -->
+      <section id="sekme-yerlesimler" class="sekme-icerik">
+        <div class="filtre-grup">
+          <label for="filtre-ilce">İlçe</label>
+          <select id="filtre-ilce">
+            <option value="">Tüm İlçeler</option>
+          </select>
+        </div>
+        <div class="iki-kolon">
+          <div class="filtre-grup">
+            <label for="sirala-alan">Sırala</label>
+            <select id="sirala-alan">
+              <option value="ad">Ad</option>
+              <option value="rakim_m">Rakım (m)</option>
+              <option value="nufus">Nüfus</option>
+            </select>
+          </div>
+          <div class="filtre-grup">
+            <label for="sirala-yon">Yön</label>
+            <select id="sirala-yon">
+              <option value="asc">Artan</option>
+              <option value="desc">Azalan</option>
+            </select>
+          </div>
+        </div>
+        <div id="yerlesim-listesi" class="liste"></div>
+      </section>
+
+      <!-- Yollar Sekmesi -->
+      <section id="sekme-yollar" class="sekme-icerik gizli">
+        <div class="uc-kolon">
+          <div class="filtre-grup">
+            <label for="filtre-durum">Durum</label>
+            <select id="filtre-durum">
+              <option value="">Tümü</option>
+              <option value="acik">Açık</option>
+              <option value="riskli">Riskli</option>
+              <option value="kapali">Kapalı</option>
+            </select>
+          </div>
+          <div class="filtre-grup">
+            <label for="filtre-tip">Tip</label>
+            <select id="filtre-tip">
+              <option value="">Tümü</option>
+              <option value="asfalt">Asfalt</option>
+              <option value="stabilize">Stabilize</option>
+              <option value="toprak">Toprak</option>
+            </select>
+          </div>
+          <div class="filtre-grup">
+            <label for="filtre-hava">Hava Bölgesi</label>
+            <select id="filtre-hava">
+              <option value="">Tümü</option>
+            </select>
+          </div>
+        </div>
+        <div id="yol-listesi" class="liste"></div>
+      </section>
+
+      <!-- Gecmis Sekmesi -->
+      <section id="sekme-gecmis" class="sekme-icerik gizli">
+        <div id="genel-gecmis-listesi" class="liste"></div>
+      </section>
+    </aside>
+
+    <!-- Orta/Sag Alan: Harita ve Detay -->
+    <section class="sag-alan">
+      <div class="panel harita-kapsayici">
+        <div id="harita"></div>
+        <div class="harita-lejant">
+          <span><i class="cizgi yesil"></i> Açık</span>
+          <span><i class="cizgi turuncu"></i> Riskli</span>
+          <span><i class="cizgi kirmizi"></i> Kapalı</span>
+          <span><i class="nokta merkez"></i> İlçe Merkezi (Hastane)</span>
+          <span><i class="nokta koy"></i> Köy</span>
+        </div>
+      </div>
+
+      <div class="panel detay-panel" id="detay-panel">
+        <div class="bos-metin">
+          Haritadan veya listeden bir <strong>yerleşim</strong> ya da <strong>yol</strong> seçerek detaylarını görüntüleyin.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
