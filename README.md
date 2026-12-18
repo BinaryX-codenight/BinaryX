@@ -91,6 +91,18 @@ pytest -v
 
 GitHub Actions, her push ve pull request'te bu testleri otomatik çalıştırır.
 
+### Doğrulanmış test sonuçları
+
+[`db3e684` sürümünün GitHub Actions sonuçlarını görüntüle](https://github.com/BinaryX-codenight/BinaryX/actions/runs/50216803553)
+
+| Test | Sonuç |
+|---|---|
+| Otomatik testler (pytest) | ✅ 31/31 geçti |
+| Docker Compose | ✅ İki servis de başlatıldı |
+| Çekirdek servis | ✅ `GET /health` başarılı (8000) |
+| Ajan servisi | ✅ `GET /health` başarılı (8001) |
+| Servisler arası iletişim | ✅ Bozdağ 06.00 ambulans sorgusu 4x4 için güncel hava verisiyle Y29 → Y28 rotasını döndürdü |
+
 ## Git iş akışı
 
 `main` teslim edilen sürüm, `dev` entegrasyon dalı, her iş için `feature/*` dalı olarak kullanılır. Özelliği `feature/*` dalında geliştirin, testleri çalıştırın ve `dev` hedefine pull request açın. CI başarılı olduktan sonra birleştirin; etkinlik sürümünü `dev` → `main` pull request'iyle teslim edin.
@@ -156,5 +168,5 @@ python -m uvicorn backend.agent:app --port 8001
 | 3.1 İki servis ve kimlik doğrulama | `backend/main.py`, `backend/agent.py`, `backend/service.py`, `compose.yaml` | Ajan, çekirdeğin `/internal/yerlesimler` ve `/internal/karar` uçlarına `X-Service-Key` başlığıyla erişir. |
 | 3.2 Doğal dil ve gerekçeli yanıt | `POST /sor` → `backend/agent.py` içindeki `parse`, `ask`, `explain` | Kural tabanlı çözümleyici yerleşim, saat ve aracı belirler. JSON yanıtı rota, yol durumları ve risk skorlarıyla gerekçe sunar. |
 | 3.3 Hesapların kaynağı | `GET /internal/karar`, `backend/risk.py`, `backend/rota.py` | Çekirdek skor, durum ve maliyeti hesaplar. Ajan bu değerleri yanıta aktarır. Harici dil modeli kullanılmaz. |
-| 3.4 Başlatma, sağlık ve loglar | `cekirdek/Dockerfile`, `ajan/Dockerfile`, `compose.yaml`, `GET /health` (8000 ve 8001), `backend/agent.py` | `docker compose up` yapılandırıldı. Ajan adımları loglanır. İki servis yerel süreçlerde doğrulandı. Yerel Docker testi **yapılmadı**. CI içinde Compose ve örnek ambulans sorgusu kontrolü tanımlı. |
+| 3.4 Başlatma, sağlık ve loglar | `cekirdek/Dockerfile`, `ajan/Dockerfile`, `compose.yaml`, `GET /health` (8000 ve 8001), `backend/agent.py` | GitHub Actions iki servisi Docker Compose ile başlattı ve her iki servisin sağlık kontrolünü ve örnek ambulans sorgusunu doğruladı. Ajan işlem adımlarını loglar. |
 | 3.5 Hava verisi kesintisi | `backend/main.py` → `karar`, `backend/agent.py` → `ask`, `tests/test_agent.py` | Aynı saatin bellekteki son geçerli verisini kullanır ve yanıtta belirtir. Geçerli veri yoksa 503 döndürür. |
