@@ -44,7 +44,7 @@ def test_ornek_yol_riskleri_beklenen_skor_ve_durumu_verir(tmp_path: Path):
     examples = json.loads(ORNEK_TESTLER.read_text(encoding="utf-8"))
 
     for example in examples[:5]:
-        response = client.get("/api/riskler", params={"saat": int(example["saat"][:2])})
+        response = client.get("/api/riskler", params={"kural": "m2", "saat": int(example["saat"][:2])})
         assert response.status_code == 200
         roads = {road["id"]: road for road in response.json()["yollar"]}
         road = roads[example["yol"]]
@@ -88,7 +88,7 @@ def test_ornek_rota_sorgulari_beklenen_hastane_maliyet_ve_yollari_verir(tmp_path
         source = example["sorgu"].split()[0]
         response = client.get(
             "/api/rota",
-            params={"baslangic": source, "arac": example["arac"], "saat": int(example["saat"][:2])},
+            params={"kural": "m2", "baslangic": source, "arac": example["arac"], "saat": int(example["saat"][:2])},
         )
 
         assert response.status_code == 200
@@ -170,3 +170,36 @@ def test_s4_sorgular(tmp_path):
     roads = client.get("/riskler?saat=12").json()["yollar"]
     road = next(r for r in roads if r["id"] == "Y22")
     assert (road["skor"], road["durum"]) == (5, "kapali")
+
+
+def test_no_route_through_closed_edge():
+    places = [{"id": "A", "hastane": False}, {"id": "B", "hastane": True}]
+    roads = [dict(id="Y", baslangic="B", bitis="A", durum="kapali", uzunluk_km=1)]
+    result = en_yakin_hastane("A", places, roads, "4x4")
+    assert result["durum"] == "ULASILAMAZ"
+    assert result["maliyet"] is None and result["yollar"] == []
+
+
+def test_shortest_cost_beats_direct_road():
+    places = [dict(id=k, hastane=k == "H") for k in "ABH"]
+    roads = [dict(id="Y1", baslangic="A", bitis="H", durum="riskli", uzunluk_km=5),
+             dict(id="Y2", baslangic="B", bitis="A", durum="acik", uzunluk_km=3),
+             dict(id="Y3", baslangic="B", bitis="H", durum="acik", uzunluk_km=3)]
+    route = en_yakin_hastane("A", places, roads, "4x4")
+    assert route["maliyet"] == 6 and route["yollar"] == ["Y2", "Y3"]
+
+
+def test_weather_thresholds():
+    road = dict(tip="asfalt", en_yuksek_rakim_m=1799, durum="acik")
+    def score(snow=0, wind=0, temperature=0):
+        return score_road(road, dict(kar_cm=snow, ruzgar_kmh=wind, sicaklik_c=temperature))["skor"]
+    assert [score(n) for n in (9, 10, 29, 30, 49, 50)] == [0, 1, 1, 2, 2, 3]
+    assert [score(wind=n) for n in (39, 40, 59, 60)] == [0, 1, 1, 2]
+    assert [score(temperature=n) for n in (-9, -10)] == [0, 1]
+
+
+def test_access_tracks_hour(tmp_path):
+    client = _client_kur(tmp_path)
+    for hour, blocked in [(5, True), (6, False)]:
+        rows = client.get(f"/api/erisim-analizi?saat={hour}").json()["ulasilamayan_koyler"]
+        assert ("K15" in {row["id"] for row in rows}) == blocked

@@ -5,7 +5,13 @@ Bitlis ilindeki ilçe merkezleri (hastaneler) ile köyler arasındaki yolların 
 ## Klasör Yapısı
 
 ```text
+├── compose.yaml
+├── cekirdek/Dockerfile
+├── ajan/Dockerfile
 ├── backend/
+│   ├── agent.py       # Türkçe soru çözümleme ve çekirdek çağrıları
+│   ├── service.py     # Servis anahtarı doğrulaması
+│   ├── import_validation.py  # Kayıt ve bağlantı doğrulaması
 │   ├── db.py          # SQLite tablo kurulumu ve JSON içe aktarım (seed)
 │   ├── models.py      # Pydantic veri modelleri ve geçerli enum sabitleri
 │   ├── risk.py        # Saatlik hava verisinden yol risk skoru
@@ -20,6 +26,7 @@ Bitlis ilindeki ilçe merkezleri (hastaneler) ile köyler arasındaki yolların 
 │   ├── yollar.json
 │   └── hava.json
 ├── tests/
+│   ├── test_agent.py
 │   ├── test_api.py    # Temel API testleri
 │   ├── test_risk_route.py
 │   └── ornek_testler.json
@@ -70,7 +77,11 @@ Uygulama açılışta `kis_kalkani.db` SQLite veritabanını oluşturur ve verit
 - Standart araç yalnızca açık, 4x4 araç açık ve riskli yolları kullanır. Riskli yol maliyeti uzunluğun `1.5` katıdır.
 - Hava verisi 15 Ocak 2027 senaryosuna aittir; saat `00`–`23` arasında verilir.
 
+Varsayılan `kural=s4` seçeneği 22.00 dahil, 06.00 hariç olmak üzere 1800 m ve üzeri yollara ek bir gece puanı verir. Sıcaklık 0 °C üzerindeyken toprak yollara bir çamur puanı eklenir. İlk Modül 2 sonuçlarını yeniden üretmek için `/riskler` ve `/rota` isteklerine `kural=m2` ekleyin. Örneğin `/riskler?saat=01&kural=m2` ile Y26 skoru 4, S4 ile 5 olur.
+
 Haritadaki saat seçicisi yolları seçilen saatin riskine göre renklendirir. Köy ve araç seçerek hastaneye rota sorgulayabilirsiniz. Örnek çıktılar `tests/ornek_testler.json` ile doğrulanır.
+
+Harita için WebGL ve çevrimiçi harita katmanlarına erişim gerekir. Çizgiler yerleşim bağlantılarını şematik gösterir. `/api/erisim-analizi?saat=05` 4x4 erişimini saatlik risklere göre hesaplar. Saat verilmezse yalnız kayıtlı yol durumları kullanılır.
 
 ## Testleri Çalıştırma
 
@@ -97,7 +108,7 @@ Her iki serviste de GET /health bulunur. Adımları `docker compose logs -f agen
 
 Kural tabanlı Türkçe çözümleyici tek yerleşim adı veya kodu ve tam saat
 (ör. saat 10 veya 10:00) bekler. Varsayılan araç standarttır.
-4x4 için soruya “4x4” veya “dört çeker” ekleyin. Harici dil modeli gerekmez.
+“Ambulans”, “4x4” ve “dört çeker” ifadeleri 4x4 aracı seçer. Harici dil modeli gerekmez.
 Ajan /internal/yerlesimler ve /internal/karar çağrılarında X-Service-Key
 başlığı kullanır. Yerel demo anahtarını değiştirmek için kökteki .env dosyasına
 `SERVICE_KEY=...` yazın. Mevcut herkese açık API uçları korunmuştur.
@@ -105,12 +116,25 @@ başlığı kullanır. Yerel demo anahtarını değiştirmek için kökteki .env
 Çekirdek her ajan sorgusunda data/hava.json dosyasını okur. Okuma hatasında
 aynı saat için bellekteki son geçerli veriyi kullanır ve cevapta bunu belirtir.
 Yeniden başlatma belleği temizler. Geçerli veri hiç yoksa HTTP 503 döner.
-Yol durumları çekirdek konteynerinin SQLite dosyasındadır ve konteyner
-yeniden oluşturulduğunda sıfırlanır. Test komutu `python -m pytest -q`.
+Compose, SQLite dosyasını `database` adlı kalıcı birimde tutar. Yerel Python kurulumu ayrı bir SQLite dosyası kullanır. Test komutu `python -m pytest -q`.
+
+Docker olmadan iki ayrı PowerShell penceresinde proje kökünden servisleri başlatabilirsiniz. Her iki pencerede de aynı `SERVICE_KEY` değerini kullanın. Demo anahtarını paylaşılan ortamlarda değiştirin.
+
+```powershell
+# Pencere 1
+$env:SERVICE_KEY = "local-demo-only"
+python -m uvicorn backend.main:app --port 8000
+```
+
+```powershell
+# Pencere 2
+$env:SERVICE_KEY = "local-demo-only"
+python -m uvicorn backend.agent:app --port 8001
+```
 
 ## İsterlerin kod ve API karşılıkları
 
-Üç modül aynı projede çalışır. Çekirdek ve ajan, `compose.yaml` içinde ayrı servisler olarak tanımlıdır. İki servisin giriş dosyası da mevcut `backend/` dizinindedir. Ayrı servis klasörlerine taşıma yapılmadı.
+Üç modül aynı projede çalışır. Çekirdek ve ajan, `compose.yaml` içinde ayrı servisler olarak tanımlıdır. İki servisin giriş dosyası da mevcut `backend/` dizinindedir. Servislerin imaj tanımları `cekirdek/` ve `ajan/` klasörlerindedir.
 
 | İster | Dosya veya uç nokta | Uygulama ve eksikler |
 |---|---|---|
@@ -123,14 +147,14 @@ yeniden oluşturulduğunda sıfırlanır. Test komutu `python -m pytest -q`.
 | 1.7 REST ve hata kodları | `backend/main.py`, `backend/models.py`, `tests/test_api.py` | Bulunamayan yol için 404, geçersiz durum için 400 döndürür. |
 | 1.8 Proje açıklaması ve kurulum | `README.md` | Giriş, Kurulum ve Çalıştırma bölümlerinde açıklama ve komutlar bulunur. |
 | 2.1 Saatlik hava | `GET /hava?ilce=Hizan&saat=05`, `data/hava.json` | İlçe ve saate ait hava kaydını döndürür. |
-| 2.2 Yol riski | `backend/risk.py` → `score_roads`, `GET /riskler?saat=05` | Skoru ve manuel durumu birlikte değerlendirir. S4 gece ve çamur kuralları eklendi. Beş örnekte Y26 ve Y29 beklentileri S4 gece puanına göre güncellendi. |
+| 2.2 Yol riski | `backend/risk.py` → `score_roads`, `GET /riskler?saat=05` | Skoru ve manuel durumu birlikte değerlendirir. S4 gece ve çamur kuralları eklendi. Özgün beş örnek `kural=m2` ile sınanır. S4 varsayılan kuralları ayrıca test edilir. |
 | 2.3 Hastane rotası | `backend/rota.py` → `en_yakin_hastane`, `GET /rota?baslangic=K15&arac=4x4&saat=06` | En düşük maliyetli hastaneyi, maliyeti ve sıralı yolları veya `ULASILAMAZ` sonucunu döndürür. |
 | 2.4 Haritada saat seçimi | `frontend/index.html` → `risk-saat`, `frontend/app.js` → `riskSaatiniDegistir` | Seçilen saatin risklerini alır ve yol renklerini yeniler. |
-| 2.5 Birim testleri | `tests/test_risk_route.py` | Üç risk testi var. Standart ve 4x4 araçlar aynı rota birim testinde sınanıyor. İkinci bağımsız rota birim testi **yapılmadı**. Ek rota kontrolleri API üzerinden çalışıyor. |
-| 2.6 Git iş akışı | Git geçmişi ve `README.md` içindeki Git iş akışı | `main`, `dev` ve `feature/*` dalları ile açıklayıcı commit mesajları var. Mevcut özellik dalının Pull Request ile birleştirilmesi **yapılmadı**. |
+| 2.5 Birim testleri | `tests/test_risk_route.py` | Dört risk ve üç rota birim testi eşikleri, manuel durumu, araç seçimini, kapalı ağı ve en düşük maliyeti sınar. |
+| 2.6 Git iş akışı | Git geçmişi ve `README.md` içindeki Git iş akışı | `main`, `dev` ve `feature/*` dalları ile açıklayıcı commit mesajları var. Modül 2 için [PR #1](https://github.com/BinaryX-codenight/BinaryX/pull/1) ve [PR #2](https://github.com/BinaryX-codenight/BinaryX/pull/2) birleştirildi. Modül 3 doğrudan birleştirildi, bu modül için PR **yapılmadı**. |
 | 2.7 Sürekli entegrasyon | `.github/workflows/tests.yml` | GitHub Actions her push ve Pull Request için pytest çalıştıracak şekilde yapılandırıldı. |
 | 3.1 İki servis ve kimlik doğrulama | `backend/main.py`, `backend/agent.py`, `backend/service.py`, `compose.yaml` | Ajan, çekirdeğin `/internal/yerlesimler` ve `/internal/karar` uçlarına `X-Service-Key` başlığıyla erişir. |
 | 3.2 Doğal dil ve gerekçeli yanıt | `POST /sor` → `backend/agent.py` içindeki `parse`, `ask`, `explain` | Kural tabanlı çözümleyici yerleşim, saat ve aracı belirler. JSON yanıtı rota, yol durumları ve risk skorlarıyla gerekçe sunar. |
 | 3.3 Hesapların kaynağı | `GET /internal/karar`, `backend/risk.py`, `backend/rota.py` | Çekirdek skor, durum ve maliyeti hesaplar. Ajan bu değerleri yanıta aktarır. Harici dil modeli kullanılmaz. |
-| 3.4 Başlatma, sağlık ve loglar | `Dockerfile`, `compose.yaml`, `GET /health` (8000 ve 8001), `backend/agent.py` | `docker compose up` yapılandırıldı. Ajan adımları loglanır. İki servis yerel süreçlerde doğrulandı. Docker ortamında çalıştırma testi **yapılmadı**. |
+| 3.4 Başlatma, sağlık ve loglar | `cekirdek/Dockerfile`, `ajan/Dockerfile`, `compose.yaml`, `GET /health` (8000 ve 8001), `backend/agent.py` | `docker compose up` yapılandırıldı. Ajan adımları loglanır. İki servis yerel süreçlerde doğrulandı. Yerel Docker testi **yapılmadı**. CI içinde Compose ve örnek ambulans sorgusu kontrolü tanımlı. |
 | 3.5 Hava verisi kesintisi | `backend/main.py` → `karar`, `backend/agent.py` → `ask`, `tests/test_agent.py` | Aynı saatin bellekteki son geçerli verisini kullanır ve yanıtta belirtir. Geçerli veri yoksa 503 döndürür. |

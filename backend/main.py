@@ -3,7 +3,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
+from threading import Lock
 
 from fastapi import Depends, Body, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -55,9 +56,25 @@ def create_app(
 
     try:
         hava_index = load_weather_index(hava_path)
-    except (OSError, ValueError):
+    except (OSError, ValueError, OverflowError):
         hava_index = {}
     last_good = {}
+    weather_lock = Lock()
+
+    def weather_snapshot(roads, hour):
+        # Cache only complete hourly snapshots, shared across public and agent calls.
+        with weather_lock:
+            try:
+                index = load_weather_index(hava_path)
+                if not index or any(weather_for(index, r["hava_bolgesi"], hour) is None for r in roads):
+                    raise ValueError("Eksik hava verisi")
+                last_good[hour] = {k: v for k, v in index.items() if k[1] == hour}
+                return index, "güncel"
+            except (OSError, ValueError, OverflowError):
+                index = last_good.get(hour, hava_index)
+                if not index or any(weather_for(index, r["hava_bolgesi"], hour) is None for r in roads):
+                    raise HTTPException(503, "Bu saat için hava verisi yok.")
+                return index, "son bilinen"
 
     # Uygulama olusturulurken tablolar kurulur ve data/ altindaki JSON dosyalari ice aktarilir
     init_db(db_path)
@@ -121,7 +138,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="S1_kapatma_listesi.json bulunamadi.")
             kapatma_data = json.loads(dosya.read_text(encoding="utf-8"))
 
-        if not isinstance(kapatma_data.get("kapatilan_yollar"), list):
+        if not isinstance(kapatma_data.get("kapatilan_yollar"), list) or not all(isinstance(i, str) for i in kapatma_data["kapatilan_yollar"]):
             raise HTTPException(status_code=400, detail="Gecersiz kapatma verisi: 'kapatilan_yollar' listesi gerekli.")
 
         sonuc = apply_closure_list(
@@ -136,7 +153,7 @@ def create_app(
         """Degistirilmis yol durumlarini yollar.json'daki baslangic durumlarina geri alir."""
         istek = istek or {}
         yol_idleri = istek.get("yol_idleri")
-        if yol_idleri is not None and not isinstance(yol_idleri, list):
+        if yol_idleri is not None and (not isinstance(yol_idleri, list) or not all(isinstance(i, str) for i in yol_idleri)):
             raise HTTPException(status_code=400, detail="'yol_idleri' liste olmalidir.")
 
         kim = str(istek.get("kim") or "Operatör").strip()
@@ -156,11 +173,15 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc))
 
     @app.get("/api/erisim-analizi")
-    def hastane_erisim_analizi():
+    def hastane_erisim_analizi(saat: Optional[int] = Query(None, ge=0, le=23)):
         """Kapali olmayan yollari (acik + riskli) kullanarak hastaneye ulasamayan koyleri hesaplar."""
         with get_connection(db_path) as conn:
             yerlesimler = [_row_to_yerlesim(r) for r in conn.execute("SELECT * FROM yerlesimler ORDER BY id ASC").fetchall()]
             yollar = [dict(r) for r in conn.execute("SELECT * FROM yollar").fetchall()]
+
+        if saat is not None:
+            index, _ = weather_snapshot(yollar, saat)
+            yollar = score_roads(yollar, index, saat)
 
         # Kapali yollar gecilemez, acik ve riskli yollar gecilebilir sayilir
         komsuluk = defaultdict(list)
@@ -194,21 +215,22 @@ def create_app(
     @app.get("/hava")
     @app.get("/api/hava")
     def hava_bilgisi(ilce: str = Query(min_length=1), saat: int = Query(ge=0, le=23)):
-        kayit = weather_for(hava_index, ilce, saat)
+        with get_connection(db_path) as conn:
+            roads = conn.execute("SELECT DISTINCT hava_bolgesi FROM yollar").fetchall()
+        index, _ = weather_snapshot(roads, saat)
+        kayit = weather_for(index, ilce, saat)
         if kayit is None:
             raise HTTPException(status_code=404, detail=f"{ilce} icin {saat:02d}:00 hava verisi bulunamadi.")
         return kayit
 
     @app.get("/riskler")
     @app.get("/api/riskler")
-    def yol_riskleri(saat: int = Query(default=7, ge=0, le=23)):
+    def yol_riskleri(saat: int = Query(default=7, ge=0, le=23), kural: Literal["m2", "s4"] = "s4"):
         with get_connection(db_path) as conn:
             yollar = [dict(row) for row in conn.execute("SELECT * FROM yollar ORDER BY id ASC").fetchall()]
-        try:
-            scored = score_roads(yollar, hava_index, saat)
-        except ValueError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        return {"saat": f"{saat:02d}", "yollar": scored}
+        index, source = weather_snapshot(yollar, saat)
+        scored = score_roads(yollar, index, saat, s4=kural == "s4")
+        return {"saat": f"{saat:02d}", "yollar": scored, "hava_verisi": source}
 
     @app.get("/rota")
     @app.get("/api/rota")
@@ -216,6 +238,7 @@ def create_app(
         baslangic: str = Query(min_length=1),
         arac: str = Query(),
         saat: int = Query(ge=0, le=23),
+        kural: Literal["m2", "s4"] = "s4",
     ):
         with get_connection(db_path) as conn:
             yerlesimler = [_row_to_yerlesim(row) for row in conn.execute("SELECT * FROM yerlesimler").fetchall()]
@@ -224,15 +247,13 @@ def create_app(
         if not any(yerlesim["id"] == baslangic for yerlesim in yerlesimler):
             raise HTTPException(status_code=404, detail=f"Yerlesim bulunamadi: {baslangic}")
 
-        try:
-            riskli_yollar = score_roads(yollar, hava_index, saat)
-        except ValueError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        index, source = weather_snapshot(yollar, saat)
+        riskli_yollar = score_roads(yollar, index, saat, s4=kural == "s4")
         try:
             sonuc = en_yakin_hastane(baslangic, yerlesimler, riskli_yollar, arac)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {**sonuc, "saat": f"{saat:02d}"}
+        return {**sonuc, "hava_verisi": source, "saat": f"{saat:02d}"}
 
     @app.get("/internal/yerlesimler", dependencies=[Depends(authenticate)])
     def ajan_yerlesimler():
@@ -243,23 +264,17 @@ def create_app(
     def karar(baslangic: str, arac: str, saat: int = Query(ge=0, le=23)):
         with get_connection(db_path) as conn:
             places = [dict(r) for r in conn.execute("SELECT * FROM yerlesimler")]
-            roads = [dict(r) for r in conn.execute("SELECT * FROM yollar ORDER BY id")]
+            roads = [dict(r) for r in conn.execute("""
+                SELECT y.*, (SELECT g.gerekce FROM yol_durum_gecmisi g
+                    WHERE g.yol_id=y.id ORDER BY g.id DESC LIMIT 1) AS manuel_gerekce
+                FROM yollar y ORDER BY y.id
+            """)]
         names = {p["id"]: p["ad"] for p in places}
         if baslangic not in names:
             raise HTTPException(404, "Yerleşim bulunamadı.")
 
-        # Yalnızca bütün yollar için doğrulanmış saatlik veriyi sakla.
-        try:
-            fresh = load_weather_index(hava_path)
-            scored = score_roads(roads, fresh, saat)
-            last_good[saat] = fresh
-            source = "güncel"
-        except (OSError, ValueError, TypeError, OverflowError):
-            try:
-                scored = score_roads(roads, last_good.get(saat, hava_index), saat)
-            except (ValueError, TypeError, OverflowError):
-                raise HTTPException(503, "Bu saat için hava verisi yok.")
-            source = "son bilinen"
+        index, source = weather_snapshot(roads, saat)
+        scored = score_roads(roads, index, saat)
         try:
             route = en_yakin_hastane(baslangic, places, scored, arac)
         except ValueError as exc:
@@ -302,7 +317,7 @@ def create_app(
         sql = "SELECT * FROM yerlesimler"
         params = []
         if ilce:
-            sql += " WHERE LOWER(ilce) = LOWER(?)"
+            sql += " WHERE ilce_anahtari(ilce) = ilce_anahtari(?)"
             params.append(ilce.strip())
 
         # Ilce merkezlerinde nufus alani null oldugu icin siralamada koylerden sonra gelmesini sagliyoruz
@@ -387,7 +402,7 @@ def create_app(
             kosullar.append("tip = ?")
             params.append(tip)
         if hava_bolgesi:
-            kosullar.append("LOWER(hava_bolgesi) = LOWER(?)")
+            kosullar.append("ilce_anahtari(hava_bolgesi) = ilce_anahtari(?)")
             params.append(hava_bolgesi.strip())
 
         sql = "SELECT * FROM yollar"
@@ -429,6 +444,8 @@ def create_app(
             raise HTTPException(status_code=400, detail="Degisiklik gerekcesi ('gerekce') bos olamaz.")
 
         with get_connection(db_path) as conn:
+            # Serialize the read and the audit write for concurrent operators.
+            conn.execute("BEGIN IMMEDIATE")
             mevcut = conn.execute("SELECT * FROM yollar WHERE id = ?", (yol_id,)).fetchone()
             if not mevcut:
                 raise HTTPException(status_code=404, detail=f"Yol bulunamadi: {yol_id}")

@@ -63,21 +63,26 @@ async function riskSaatiniDegistir() {
   }
 
   try {
-    const riskSonucu = await apiGet(`/api/riskler?saat=${encodeURIComponent(saat)}`);
-    state.saat = saat;
-    state.riskler = riskSonucu.yollar;
-    state.riskById = Object.fromEntries(state.riskler.map((yol) => [yol.id, yol]));
-    ozetGuncelle(state.tumYerlesimler, state.riskler);
-    await yollariYukle();
-    if (state.seciliTip === "yol" && state.seciliId) await yolSec(state.seciliId, false);
-    if (document.getElementById("rota-kaynagi").value) await rotaBul();
+    await tumVeriyiTazele(saat);
   } catch (err) {
     toastGoster(err.message, true);
     document.getElementById("risk-saat").value = `${state.saat}:00`;
   }
 }
 
+let rotaNo = 0;
+function rotaTemizle() {
+  rotaNo++;
+  state.rotaYolIdleri.clear();
+  document.getElementById("rota-sonuc").textContent = "Saat seçip köyden hastaneye rota hesaplayın.";
+  haritayiCiz();
+}
+for (const id of ["rota-kaynagi", "rota-arac"]) {
+  document.getElementById(id).addEventListener("change", rotaTemizle);
+}
+
 async function rotaBul() {
+  const istek = ++rotaNo;
   const kaynak = document.getElementById("rota-kaynagi").value;
   const sonucKutusu = document.getElementById("rota-sonuc");
   if (!kaynak) {
@@ -92,6 +97,7 @@ async function rotaBul() {
   });
   try {
     const sonuc = await apiGet(`/api/rota?${qs.toString()}`);
+    if (istek !== rotaNo) return;
     state.rotaYolIdleri = new Set(sonuc.yollar);
     if (sonuc.durum === "ULASILAMAZ") {
       sonucKutusu.textContent = `${kaynak} için ${state.saat}:00 saatinde hastaneye ulaşılabilir rota yok.`;
@@ -461,6 +467,12 @@ async function yollariYukle(odakla = false) {
   if (odakla) haritaOdakla(true);
 }
 
+function metin(value) {
+  const span = document.createElement("span");
+  span.textContent = value;
+  return span.innerHTML;
+}
+
 async function gecmisiYukle() {
   const kayitlar = await apiGet("/api/gecmis?limit=50");
   const kutu = document.getElementById("genel-gecmis-listesi");
@@ -473,10 +485,10 @@ async function gecmisiYukle() {
       (g) => `
       <div class="oge-kart" onclick="yolSec('${g.yol_id}')">
         <div class="oge-baslik">
-          <span>${g.yol_id} · ${g.kim}</span>
+          <span>${g.yol_id} · ${metin(g.kim)}</span>
           <span class="rozet ${DURUM_SINIF[g.yeni_durum] || ""}">${g.eski_durum} → ${g.yeni_durum}</span>
         </div>
-        <div class="oge-alt">${g.gerekce}</div>
+        <div class="oge-alt">${metin(g.gerekce)}</div>
         <div class="oge-alt">${new Date(g.ne_zaman).toLocaleString("tr-TR")}</div>
       </div>`
     )
@@ -548,6 +560,8 @@ async function yerlesimSec(id, kameraOdakla = true) {
   }
 
   const panel = document.getElementById("detay-panel");
+  detay.bagli_yollar = detay.bagli_yollar.map(riskliYol);
+  for (const k of detay.komsular) k.durum = state.riskById[k.yol_id]?.durum ?? k.durum;
   const komsularHtml = detay.komsular.length
     ? detay.komsular
         .map(
@@ -619,8 +633,8 @@ async function yolSec(id, kameraOdakla = true) {
           (g) => `
           <div class="mini-satir" style="cursor:default">
             <div>
-              <div><strong>${g.kim}</strong> · ${g.eski_durum} → ${g.yeni_durum}</div>
-              <div class="oge-alt">${g.gerekce}</div>
+              <div><strong>${metin(g.kim)}</strong> · ${g.eski_durum} → ${g.yeni_durum}</div>
+              <div class="oge-alt">${metin(g.gerekce)}</div>
             </div>
             <span class="oge-alt">${new Date(g.ne_zaman).toLocaleString("tr-TR")}</span>
           </div>`
@@ -722,12 +736,18 @@ async function tekYolSifirla(yolId) {
   }
 }
 
-async function tumVeriyiTazele() {
+let yenilemeNo = 0;
+async function tumVeriyiTazele(saat = state.saat) {
+  const istek = ++yenilemeNo;
   const [tumYerlesimler, erisim, riskSonucu] = await Promise.all([
     apiGet("/api/yerlesimler"),
-    apiGet("/api/erisim-analizi"),
-    apiGet(`/api/riskler?saat=${state.saat}`),
+    apiGet(`/api/erisim-analizi?saat=${saat}`),
+    apiGet(`/api/riskler?saat=${saat}`),
   ]);
+  if (istek !== yenilemeNo) return;
+  state.saat = saat;
+  if (riskSonucu.hava_verisi === "son bilinen") toastGoster("Son bilinen hava verisi kullanılıyor.", true);
+  rotaTemizle();
   state.tumYerlesimler = tumYerlesimler;
   state.riskler = riskSonucu.yollar;
   state.riskById = Object.fromEntries(state.riskler.map((yol) => [yol.id, yol]));
@@ -748,6 +768,8 @@ async function tumVeriyiTazele() {
   filtreSecenekleriniDoldur(tumYerlesimler, state.riskler);
   await Promise.all([yerlesimleriYukle(), yollariYukle(), gecmisiYukle()]);
 
+  if (istek !== yenilemeNo) return;
+  if (rotaSecimi.value) await rotaBul();
   // Eger altta secili bir yol veya yerlesim aciksa, guncel durumu hemen orada da yenile
   if (state.seciliTip === "yol" && state.seciliId) {
     await yolSec(state.seciliId, false);

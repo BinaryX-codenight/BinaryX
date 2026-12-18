@@ -29,8 +29,8 @@ def test_auth(services):
 @pytest.mark.parametrize("vehicle", ["standart", "4x4"])
 def test_decision(services, vehicle):
     core, client, weather = services
-    prefix = "" if vehicle == "standart" else vehicle
-    body = {"soru": f"Saat 10:00'da Taşlıyamaç'tan {prefix} ambulans hangi hastaneye gider?"}
+    prefix = "standart araç" if vehicle == "standart" else "ambulans"
+    body = {"soru": f"Saat 10:00'da Taşlıyamaç'tan {prefix} hangi hastaneye gider?"}
     result = client.post("/sor", json=body).json()
     assert result["hava_verisi"] == "güncel"
     assert result["arac"] == vehicle
@@ -55,3 +55,40 @@ def test_invalid_question(services):
     _, client, _ = services
     for question in ["Saat 10:00", "K01 saat 25", "K01 10:30", "K01 K02 saat 10"]:
         assert client.post("/sor", json={"soru": question}).status_code == 400
+
+
+def test_ambulance_and_manual_closure(services):
+    core, client, weather = services
+    body = {"soru": "Bozdağ’dan saat 06:00’da ambulans çıkarsa hangi hastaneye gider?"}
+    first = client.post("/sor", json=body).json()
+    assert first["arac"] == "4x4" and first["rota"] == ["Y29", "Y28"]
+    core.patch("/api/yollar/Y29/durum", json=dict(yeni_durum="kapali", kim="Test", gerekce="Tipi"))
+    weather.write_text("bozuk")
+    second = client.post("/sor", json=body).json()
+    assert "Y29" not in second["rota"]
+    assert any("Y29" in line and "Tipi" in line for line in second["gerekce"])
+    assert second["hava_verisi"] == "son bilinen"
+
+
+def test_missing_weather_recovers(tmp_path):
+    weather = tmp_path / "hava.json"
+    core = TestClient(create_app(tmp_path / "test.db", hava_path=weather))
+    assert core.get("/riskler?saat=6").status_code == 503
+    shutil.copy(DATA_DIR / "hava.json", weather)
+    assert core.get("/riskler?saat=6").json()["hava_verisi"] == "güncel"
+    weather.unlink()
+    assert core.get("/riskler?saat=6").json()["hava_verisi"] == "son bilinen"
+
+
+@pytest.mark.parametrize("soru", [
+    "Saat 10:00'da Taşlıyamaç'tan ambulans çıkarsa hangi hastaneye gider, hangi yoldan?",
+    "Tasliyamac saat 10 dört çeker",
+    "K06 10.00 4x4",
+])
+def test_question_variants(services, soru):
+    core, client, _ = services
+    result = client.post("/sor", json={"soru": soru}).json()
+    route = core.get("/rota?baslangic=K06&saat=10&arac=4x4").json()
+    assert result["arac"] == "4x4"
+    assert result["rota"] == route["yollar"]
+    assert str(route["maliyet"]) in result["cevap"]

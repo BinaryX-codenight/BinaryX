@@ -234,3 +234,21 @@ def test_invalid_import_preserves_database(tmp_path):
     roads.write_text("[", encoding="utf-8")
     assert not import_json_data(db, places, roads, force=True)["imported"]
     assert db.read_bytes() == original
+
+
+def test_operator_history_survives_restart(tmp_path):
+    db = tmp_path / "roads.db"
+    first = TestClient(create_app(db))
+    data = dict(kim="Yetkili", gerekce="Tipi", yeni_durum="kapali")
+    assert first.patch("/api/yollar/Y01/durum", json=data).status_code == 200
+    with TestClient(create_app(db)) as second:
+        road = second.get("/api/yollar/Y01").json()
+        assert road["durum"] == "kapali"
+        assert road["gecmis"][0]["gerekce"] == "Tipi"
+        assert road["gecmis"][0]["ne_zaman"]
+
+
+def test_turkish_case_filters(tmp_path):
+    client = TestClient(create_app(tmp_path / "test.db"))
+    for path in ("/api/yerlesimler?ilce=", "/api/yollar?hava_bolgesi="):
+        assert client.get(path + "GÜROYMAK").json() == client.get(path + "Güroymak").json() != []

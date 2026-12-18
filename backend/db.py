@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -6,7 +7,7 @@ from backend.import_validation import validate_import
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
-DEFAULT_DB_PATH = BASE_DIR / "kis_kalkani.db"
+DEFAULT_DB_PATH = Path(os.getenv("KIS_DB_PATH", BASE_DIR / "kis_kalkani.db"))
 
 
 def get_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -14,6 +15,8 @@ def get_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     # Satirlara kolon adiyla (row["ad"]) erisebilmek icin Row fabrikasi kullanilir
     conn.row_factory = sqlite3.Row
+    # SQLite LOWER yalnızca ASCII için büyük/küçük harf dönüşümü yapar.
+    conn.create_function("ilce_anahtari", 1, lambda s: s.casefold().replace("i\u0307", "i").replace("ı", "i"))
     # Foreign key kisitlamalarinin SQLite tarafinda gercekten denetlenmesini saglar
     conn.execute("PRAGMA foreign_keys = ON")
     return conn

@@ -15,3 +15,20 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -v
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait --wait-timeout 120
+      - name: Check both services and ambulance routing
+        run: |
+          curl -fsS http://localhost:8000/health
+          curl -fsS http://localhost:8001/health
+          curl -fsS http://localhost:8001/sor -H 'Content-Type: application/json' \
+            -d '{"soru":"Saat 06:00 Bozdağ ambulans hangi hastaneye gider?"}' \
+            | jq -e '.arac == "4x4" and .rota == ["Y29","Y28"] and .hava_verisi == "güncel"'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down
