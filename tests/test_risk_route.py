@@ -139,3 +139,34 @@ def test_standart_arac_riskli_yoldan_kacinir_4x4_riskli_yolu_degerlendirir():
     assert standard["maliyet"] == 4
     assert four_wheel_drive["yollar"] == ["YR"]
     assert four_wheel_drive["maliyet"] == 3
+
+
+def test_s4_sinirlar():
+    def skor(hour, height=1800, temp=0, surface="asfalt"):
+        road = dict(tip=surface, en_yuksek_rakim_m=height, durum="acik")
+        weather = dict(zaman=f"2027-01-15T{hour:02d}:00", sicaklik_c=temp,
+                       kar_cm=0, ruzgar_kmh=0)
+        return score_road(road, weather)["skor"]
+
+    assert [skor(h) for h in (21, 22, 0, 5, 6)] == [1, 2, 2, 2, 1]
+    assert skor(22, 1799) == 0
+    assert skor(12, 1799, 0, "toprak") == 2
+    assert skor(12, 1799, 0.1, "toprak") == 3
+    assert skor(22, 1800, 1, "toprak") == 5
+    assert skor(12, 1799, 1) == 0
+
+
+def test_s4_sorgular(tmp_path):
+    client = _client_kur(tmp_path)
+    for source, hour, target, cost, roads in [
+        ("K15", 5, None, None, []),
+        ("K15", 6, "GUR", 19.5, ["Y29", "Y28"]),
+        ("K10", 1, "AHL", 30, ["Y24", "Y23"]),
+        ("K12", 23, "ADC", 25, ["Y26", "Y25"]),
+    ]:
+        params = dict(baslangic=source, saat=hour, arac="4x4")
+        route = client.get("/rota", params=params).json()
+        assert (route["hedef"], route["maliyet"], route["yollar"]) == (target, cost, roads)
+    roads = client.get("/riskler?saat=12").json()["yollar"]
+    road = next(r for r in roads if r["id"] == "Y22")
+    assert (road["skor"], road["durum"]) == (5, "kapali")

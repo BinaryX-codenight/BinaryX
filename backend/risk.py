@@ -68,6 +68,13 @@ def risk_score(yol: dict[str, Any], hava: dict[str, Any]) -> int:
 
     if int(yol["en_yuksek_rakim_m"]) >= 1800:
         score += 1
+        # S4: gece puanı mevcut rakım puanına eklenir.
+        if "zaman" in hava:
+            saat = datetime.fromisoformat(hava["zaman"]).hour
+            if saat >= 22 or saat < 6:
+                score += 1
+    if yol["tip"] == "toprak" and sicaklik > 0:
+        score += 1
     if sicaklik <= -10:
         score += 1
     return score
