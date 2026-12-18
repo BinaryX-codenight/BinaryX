@@ -14,7 +14,7 @@ Bitlis ilindeki ilçe merkezleri (hastaneler) ile köyler arasındaki yolların 
 ├── frontend/
 │   ├── index.html     # Ana arayüz iskeleti
 │   ├── style.css      # Koyu kış teması stilleri
-│   └── app.js         # Leaflet harita çizimi, filtreler ve durum güncelleme
+│   └── app.js         # MapLibre GL JS ile 2D harita ve 3D uydu görünümü, filtreler ve durum güncelleme
 ├── data/
 │   ├── yerlesimler.json
 │   ├── yollar.json
@@ -117,7 +117,7 @@ yeniden oluşturulduğunda sıfırlanır. Test komutu `python -m pytest -q`.
 | 1.1 Kalıcı veri | `backend/db.py` → `import_json_data`, `POST /api/ice-aktar` | Yerleşim ve yol JSON dosyalarını SQLite veritabanına aktarır. |
 | 1.2 Yerleşim listesi | `GET /api/yerlesimler` | `ilce` ile filtreler. `sirala` ve `yon` ile rakım veya nüfusa göre sıralar. |
 | 1.3 Yol listesi | `GET /api/yollar` | `durum`, `tip` ve `hava_bolgesi` filtrelerini birlikte destekler. |
-| 1.4 Harita | `frontend/app.js` → `haritayiCiz`, `harita3DGuncelle` | Yerleşimleri ve yolları gösterir. Açık yollar yeşil, riskli yollar turuncu, kapalı yollar kırmızıdır. |
+| 1.4 Harita | `frontend/app.js` → `haritayiCiz`, `katmanlariGuncelle` | Yerleşimleri ve yolları gösterir. Açık yollar yeşil, riskli yollar turuncu, kapalı yollar kırmızıdır. |
 | 1.5 Durum ve geçmiş | `PATCH /api/yollar/{yol_id}/durum`, `GET /api/yollar/{yol_id}/gecmis` | Değişikliği yapan kişiyi, zamanı, eski ve yeni durumu, gerekçeyi kaydeder. |
 | 1.6 Yerleşim detayı | `GET /api/yerlesimler/{yerlesim_id}` | Bağlı yolları ve komşu yerleşimleri döndürür. |
 | 1.7 REST ve hata kodları | `backend/main.py`, `backend/models.py`, `tests/test_api.py` | Bulunamayan yol için 404, geçersiz durum için 400 döndürür. |

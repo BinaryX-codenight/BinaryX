@@ -2,6 +2,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+from backend.import_validation import validate_import
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DEFAULT_DB_PATH = BASE_DIR / "kis_kalkani.db"
@@ -71,6 +73,18 @@ def import_json_data(
     if not yerlesimler_path.exists() or not yollar_path.exists():
         return {"imported": False, "reason": "JSON dosyalari data/ klasorunde bulunamadi."}
 
+    try:
+        yerlesim_data = json.loads(yerlesimler_path.read_text(encoding="utf-8-sig"))
+        yol_data = json.loads(yollar_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as exc:
+        return {"imported": False, "reason": f"JSON okunamadı: {exc}"}
+
+    yol_listesi = yol_data.get("yollar") if isinstance(yol_data, dict) else yol_data
+    errors, warnings = validate_import(yerlesim_data, yol_listesi)
+    if errors:
+        return {"imported": False, "reason": "Veri doğrulaması başarısız.",
+                "hatalar": errors, "uyarilar": warnings}
+
     with get_connection(db_path) as conn:
         # Uygulama her acildiginda mevcut veriyi ezmemek icin tablo doluluk kontrolu yapilir
         mevcut_yerlesim = conn.execute("SELECT COUNT(*) FROM yerlesimler").fetchone()[0]
@@ -82,9 +96,6 @@ def import_json_data(
                 "yerlesim_sayisi": mevcut_yerlesim,
                 "yol_sayisi": mevcut_yol,
             }
-
-        yerlesim_data = json.loads(yerlesimler_path.read_text(encoding="utf-8"))
-        yol_data = json.loads(yollar_path.read_text(encoding="utf-8"))
 
         # Zorla yenileme istendiyse foreign key sirasina uygun sekilde once gecmis ve yollar silinir
         if force:
@@ -133,7 +144,7 @@ def import_json_data(
                 ),
             )
 
-        yol_listesi = yol_data if isinstance(yol_data, list) else yol_data.get("yollar", [])
+
         for y in yol_listesi:
             conn.execute(
                 """
@@ -155,6 +166,7 @@ def import_json_data(
 
         return {
             "imported": True,
+            "uyarilar": warnings,
             "yerlesim_sayisi": len(merkezler) + len(koyler),
             "yol_sayisi": len(yol_listesi),
         }

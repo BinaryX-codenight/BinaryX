@@ -213,3 +213,24 @@ def test_yol_durumlarini_sifirla(tmp_path: Path):
     assert res_sifirla.json()["sifirlanan_sayisi"] == 1
     assert client.get("/api/yollar/Y01").json()["durum"] == "acik"
     assert len(client.get("/api/yollar/Y01/gecmis").json()) == 2
+
+
+def test_invalid_import_preserves_database(tmp_path):
+    db = tmp_path / "import.db"
+    init_db(db)
+    places, roads = _ornek_veri_olustur(tmp_path)
+    assert import_json_data(db, places, roads)["imported"]
+    original = db.read_bytes()
+    data = json.loads(places.read_text(encoding="utf-8"))
+    del data["koyler"][0]["ilce"]
+    places.write_text(json.dumps(data), encoding="utf-8")
+    rows = json.loads(roads.read_text(encoding="utf-8"))
+    rows[0]["bitis"] = "unknown"
+    rows[1]["uzunluk_km"] = 0
+    roads.write_text(json.dumps(rows), encoding="utf-8")
+    result = import_json_data(db, places, roads, force=True)
+    assert not result["imported"]
+    assert {"K01", "Y01", "Y02"} <= {item["id"] for item in result["hatalar"]}
+    roads.write_text("[", encoding="utf-8")
+    assert not import_json_data(db, places, roads, force=True)["imported"]
+    assert db.read_bytes() == original

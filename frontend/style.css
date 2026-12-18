@@ -253,13 +253,6 @@ textarea {
   background: #09101d;
 }
 
-#harita-3d {
-  width: 100%;
-  height: 100%;
-  min-height: 360px;
-  background: #070d19;
-}
-
 .etiket-3d {
   background: rgba(11, 18, 32, 0.85);
   color: #7cc4ff;
@@ -270,7 +263,7 @@ textarea {
   font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
-  transform: translateY(-14px);
+  box-shadow: 0 2px 6px #0006;
 }
 
 .maplibregl-popup-content {
@@ -535,4 +528,19 @@ textarea {
 
 .toast-oge.hata {
   border-color: var(--bad);
+}
+
+.harita-senaryo-kontrol summary {
+  cursor: pointer;
+  color: #bde5ff;
+  font-weight: 600;
+  font-size: 13px;
+}
+.harita-senaryo-kontrol[open] summary { margin-bottom: 10px; }
+.harita-senaryo-kontrol { max-height: calc(100% - 130px); overflow: auto; }
+.harita-lejant { max-width: calc(100% - 90px); bottom: 32px; }
+.harita-kapsayici { container-type: inline-size; }
+@container (max-width: 670px) {
+  .ipucu-3d { display: none; }
+  .harita-lejant { gap: 5px 9px; font-size: 11px; }
 }
