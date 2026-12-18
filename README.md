@@ -83,3 +83,54 @@ GitHub Actions, her push ve pull request'te bu testleri otomatik çalıştırır
 ## Git iş akışı
 
 `main` teslim edilen sürüm, `dev` entegrasyon dalı, her iş için `feature/*` dalı olarak kullanılır. Özelliği `feature/*` dalında geliştirin, testleri çalıştırın ve `dev` hedefine pull request açın. CI başarılı olduktan sonra birleştirin; etkinlik sürümünü `dev` → `main` pull request'iyle teslim edin.
+
+## Modül 3 — Karar ajanı
+
+Depo kökünde `docker compose up --build` çalıştırın. Sonraki başlatmalarda
+`docker compose up` yeterlidir. Çekirdek http://localhost:8000 adresindedir.
+Ajanı http://localhost:8001/docs üzerinden POST /sor ile deneyebilirsiniz.
+Her iki serviste de GET /health bulunur. Adımları `docker compose logs -f agent` ile izleyin.
+
+```json
+{"soru":"Saat 10:00'da Taşlıyamaç'tan ambulans çıkarsa hangi hastaneye gider, hangi yoldan?"}
+```
+
+Kural tabanlı Türkçe çözümleyici tek yerleşim adı veya kodu ve tam saat
+(ör. saat 10 veya 10:00) bekler. Varsayılan araç standarttır.
+4x4 için soruya “4x4” veya “dört çeker” ekleyin. Harici dil modeli gerekmez.
+Ajan /internal/yerlesimler ve /internal/karar çağrılarında X-Service-Key
+başlığı kullanır. Yerel demo anahtarını değiştirmek için kökteki .env dosyasına
+`SERVICE_KEY=...` yazın. Mevcut herkese açık API uçları korunmuştur.
+
+Çekirdek her ajan sorgusunda data/hava.json dosyasını okur. Okuma hatasında
+aynı saat için bellekteki son geçerli veriyi kullanır ve cevapta bunu belirtir.
+Yeniden başlatma belleği temizler. Geçerli veri hiç yoksa HTTP 503 döner.
+Yol durumları çekirdek konteynerinin SQLite dosyasındadır ve konteyner
+yeniden oluşturulduğunda sıfırlanır. Test komutu `python -m pytest -q`.
+
+## İsterlerin kod ve API karşılıkları
+
+Üç modül aynı projede çalışır. Çekirdek ve ajan, `compose.yaml` içinde ayrı servisler olarak tanımlıdır. İki servisin giriş dosyası da mevcut `backend/` dizinindedir. Ayrı servis klasörlerine taşıma yapılmadı.
+
+| İster | Dosya veya uç nokta | Uygulama ve eksikler |
+|---|---|---|
+| 1.1 Kalıcı veri | `backend/db.py` → `import_json_data`, `POST /api/ice-aktar` | Yerleşim ve yol JSON dosyalarını SQLite veritabanına aktarır. |
+| 1.2 Yerleşim listesi | `GET /api/yerlesimler` | `ilce` ile filtreler. `sirala` ve `yon` ile rakım veya nüfusa göre sıralar. |
+| 1.3 Yol listesi | `GET /api/yollar` | `durum`, `tip` ve `hava_bolgesi` filtrelerini birlikte destekler. |
+| 1.4 Harita | `frontend/app.js` → `haritayiCiz`, `harita3DGuncelle` | Yerleşimleri ve yolları gösterir. Açık yollar yeşil, riskli yollar turuncu, kapalı yollar kırmızıdır. |
+| 1.5 Durum ve geçmiş | `PATCH /api/yollar/{yol_id}/durum`, `GET /api/yollar/{yol_id}/gecmis` | Değişikliği yapan kişiyi, zamanı, eski ve yeni durumu, gerekçeyi kaydeder. |
+| 1.6 Yerleşim detayı | `GET /api/yerlesimler/{yerlesim_id}` | Bağlı yolları ve komşu yerleşimleri döndürür. |
+| 1.7 REST ve hata kodları | `backend/main.py`, `backend/models.py`, `tests/test_api.py` | Bulunamayan yol için 404, geçersiz durum için 400 döndürür. |
+| 1.8 Proje açıklaması ve kurulum | `README.md` | Giriş, Kurulum ve Çalıştırma bölümlerinde açıklama ve komutlar bulunur. |
+| 2.1 Saatlik hava | `GET /hava?ilce=Hizan&saat=05`, `data/hava.json` | İlçe ve saate ait hava kaydını döndürür. |
+| 2.2 Yol riski | `backend/risk.py` → `score_roads`, `GET /riskler?saat=05` | Skoru ve manuel durumu birlikte değerlendirir. S4 gece ve çamur kuralları eklendi. Beş örnekte Y26 ve Y29 beklentileri S4 gece puanına göre güncellendi. |
+| 2.3 Hastane rotası | `backend/rota.py` → `en_yakin_hastane`, `GET /rota?baslangic=K15&arac=4x4&saat=06` | En düşük maliyetli hastaneyi, maliyeti ve sıralı yolları veya `ULASILAMAZ` sonucunu döndürür. |
+| 2.4 Haritada saat seçimi | `frontend/index.html` → `risk-saat`, `frontend/app.js` → `riskSaatiniDegistir` | Seçilen saatin risklerini alır ve yol renklerini yeniler. |
+| 2.5 Birim testleri | `tests/test_risk_route.py` | Üç risk testi var. Standart ve 4x4 araçlar aynı rota birim testinde sınanıyor. İkinci bağımsız rota birim testi **yapılmadı**. Ek rota kontrolleri API üzerinden çalışıyor. |
+| 2.6 Git iş akışı | Git geçmişi ve `README.md` içindeki Git iş akışı | `main`, `dev` ve `feature/*` dalları ile açıklayıcı commit mesajları var. Mevcut özellik dalının Pull Request ile birleştirilmesi **yapılmadı**. |
+| 2.7 Sürekli entegrasyon | `.github/workflows/tests.yml` | GitHub Actions her push ve Pull Request için pytest çalıştıracak şekilde yapılandırıldı. |
+| 3.1 İki servis ve kimlik doğrulama | `backend/main.py`, `backend/agent.py`, `backend/service.py`, `compose.yaml` | Ajan, çekirdeğin `/internal/yerlesimler` ve `/internal/karar` uçlarına `X-Service-Key` başlığıyla erişir. |
+| 3.2 Doğal dil ve gerekçeli yanıt | `POST /sor` → `backend/agent.py` içindeki `parse`, `ask`, `explain` | Kural tabanlı çözümleyici yerleşim, saat ve aracı belirler. JSON yanıtı rota, yol durumları ve risk skorlarıyla gerekçe sunar. |
+| 3.3 Hesapların kaynağı | `GET /internal/karar`, `backend/risk.py`, `backend/rota.py` | Çekirdek skor, durum ve maliyeti hesaplar. Ajan bu değerleri yanıta aktarır. Harici dil modeli kullanılmaz. |
+| 3.4 Başlatma, sağlık ve loglar | `Dockerfile`, `compose.yaml`, `GET /health` (8000 ve 8001), `backend/agent.py` | `docker compose up` yapılandırıldı. Ajan adımları loglanır. İki servis yerel süreçlerde doğrulandı. Docker ortamında çalıştırma testi **yapılmadı**. |
+| 3.5 Hava verisi kesintisi | `backend/main.py` → `karar`, `backend/agent.py` → `ask`, `tests/test_agent.py` | Aynı saatin bellekteki son geçerli verisini kullanır ve yanıtta belirtir. Geçerli veri yoksa 503 döndürür. |

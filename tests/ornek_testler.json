@@ -20,14 +20,14 @@
   {
     "yol": "Y26",
     "saat": "01:00",
-    "beklenen_skor": 4,
-    "beklenen_durum": "riskli"
+    "beklenen_skor": 5,
+    "beklenen_durum": "kapali"
   },
   {
     "yol": "Y29",
     "beklenen_durum": "kapali",
     "saat": "03:00",
-    "beklenen_skor": 6
+    "beklenen_skor": 7
   },
   {
     "beklenen_hedef": "MUT",
