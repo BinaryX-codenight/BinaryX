@@ -101,6 +101,12 @@
 
 Kura kime çıkarsa çıksın, aşağıdaki dosya ve fonksiyon adlarını bilmelidir:
 
+### Ekstra işlevler
+- `backend/service.py → operator_dogrula` ayarlandığında yazma uçlarında operatör anahtarını denetler.
+- `backend/rota.py → cikis_plani` günlük rotaları, ilk erişimi ve en düşük maliyeti bulur.
+- `backend/rota.py → kureme_onceligi` kapalı yolları ayrı ayrı açarak erişim kazanacak nüfusu sıralar.
+- `backend/rota.py → izole_koyler` seçilen araçla hastaneye ulaşamayan köyleri bulur.
+
 ### Dosya Yapısı
 - `backend/db.py` → SQLite bağlantısı ve JSON veri aktarımı
 - `backend/models.py` → İstek/yanıt modelleri ve geçerli durum/tip sabitleri

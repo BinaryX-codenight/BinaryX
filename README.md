@@ -68,6 +68,24 @@ Uygulama açılışta `kis_kalkani.db` SQLite veritabanını oluşturur ve verit
 | `PATCH` | `/api/yollar/{id}/durum` | Yol durumunu elle günceller ve geçmişe yazar (`404` yol yoksa, `400` geçersiz durum/eksik alan) |
 | `GET` | `/api/yollar/{id}/gecmis` | Belirli bir yolun durum değişiklik geçmişi |
 | `GET` | `/api/gecmis` | Tüm yollar için son durum değişiklikleri |
+| `GET` | `/api/cikis-plani?baslangic=K08&arac=4x4` | 24 saatlik plan, ilk erişim ve en düşük maliyet |
+| `GET` | `/internal/cikis-plani?baslangic=K08&arac=4x4` | Ajan için aynı plan, `X-Service-Key` zorunlu |
+| `GET` | `/api/kureme-onceligi?saat=5&arac=4x4` | Kapalı yolların tek tek açılmasıyla erişim kazanacak nüfus |
+| `GET` | `/api/erisim-analizi?saat=6&arac=standart` | Saat ve araç bazında hastaneye erişim |
+
+## Ekstra geliştirmeler (modüller dışı)
+
+- **Kalıcı veritabanı.** `backend/db.py` içindeki `get_connection`, `DB_PATH` klasörünü gerektiğinde oluşturur ve Compose yol durumlarını `core-db` biriminde saklar.
+- **Operatör koruması.** `backend/service.py` içindeki `operator_dogrula`, `OPERATOR_KEY` tanımlandığında yalnızca yazma isteklerinde `X-Operator-Key` başlığını doğrular.
+- **Saatlik çıkış planı.** `backend/rota.py` içindeki `cikis_plani`, `GET /api/cikis-plani?baslangic=K08&arac=4x4` üzerinden 24 saati karşılaştırır ve en erken erişim ile en düşük maliyetli çıkışı gösterir.
+
+### Plan ve küreme örnekleri
+
+**Saatlik çıkış planı.** `GET /api/cikis-plani?baslangic=K08&arac=4x4`, `backend/rota.py` içindeki `cikis_plani` ile 24 saati karşılaştırır. Başlangıç verilerinde K08 için 05.00’te erişim yoktur. İlk çıkış 06.00’da Mutki’ye Y20 üzerinden 33 birim, en düşük maliyetli ilk çıkış 07.00’de Y19 → Y18 → Y17 üzerinden 29 birimdir. `backend/agent.py` içindeki `ask`, “K08’den 4x4 ambulans ne zaman çıkmalı?” sorusunu korumalı `/internal/cikis-plani` üzerinden yanıtlar.
+
+**Kar küreme önceliği.** `GET /api/kureme-onceligi?saat=5&arac=4x4`, `backend/rota.py` içindeki `kureme_onceligi` ile kapalı yolları tek tek açılmış varsayar. Örneğin Y20 açılırsa K08 doğrudan Mutki’ye erişir. Öneriler erişim kazanan nüfusa göre sıralanır. Her senaryo bağımsızdır, etkiler toplanmaz ve yol kayıtları değişmez.
+
+**Hava ve araç bazında erişim.** `GET /api/erisim-analizi?saat=6&arac=standart`, `backend/main.py` içindeki `hastane_erisim_analizi` ve `backend/rota.py` içindeki `izole_koyler` ile etkin yol durumlarını kullanır. K08’e 06.00’da 4x4 erişebilir, standart araç riskli Y20’yi kullanamaz. Saat verilmezse eski manuel sonuç ve alanlar korunur.
 
 ### Risk ve rota kuralları
 
@@ -92,6 +110,10 @@ pytest -v
 GitHub Actions, her push ve pull request'te bu testleri otomatik çalıştırır.
 
 ### Doğrulanmış test sonuçları
+
+Bonus özellikleri içeren sürümde `python -m pytest -v` ile **43/43 test** yerel ortamda geçti. [Güncel pytest ve Docker Compose sonuçlarını GitHub Actions üzerinde inceleyin](https://github.com/BinaryX-codenight/BinaryX/actions/workflows/tests.yml?query=branch%3Amain).
+
+#### Önceki sürümün doğrulama kaydı
 
 [`db3e684` sürümünün GitHub Actions sonuçlarını görüntüle](https://github.com/BinaryX-codenight/BinaryX/actions/runs/50216803553)
 
@@ -128,7 +150,11 @@ başlığı kullanır. Yerel demo anahtarını değiştirmek için kökteki .env
 Çekirdek her ajan sorgusunda data/hava.json dosyasını okur. Okuma hatasında
 aynı saat için bellekteki son geçerli veriyi kullanır ve cevapta bunu belirtir.
 Yeniden başlatma belleği temizler. Geçerli veri hiç yoksa HTTP 503 döner.
-Compose, SQLite dosyasını `database` adlı kalıcı birimde tutar. Yerel Python kurulumu ayrı bir SQLite dosyası kullanır. Test komutu `python -m pytest -q`.
+Yol durumları `core-db` volume’unda kalıcıdır. Sıfırlamak için `docker compose down -v` çalıştırılır. **Bu komut kayıtlı veritabanını ve geçmişi siler.** Önceki `database` birimindeki veriler otomatik taşınmaz.
+
+İsteğe bağlı yazma koruması için `OPERATOR_KEY` değerini çalıştırma ortamında veya Compose için kökteki `.env` dosyasında tanımlayın. Korumayı kapatmak için değişkeni tamamen kaldırın. Tarayıcı yalnızca doğrulanan anahtarı `localStorage` içinde saklar. Paylaşılan cihazlarda işlem sonunda `localStorage.removeItem("operatorKey")` ile temizleyin.
+
+Yerel Python kurulumu ayrı bir SQLite dosyası kullanır. Test komutu `python -m pytest -q`.
 
 Docker olmadan iki ayrı PowerShell penceresinde proje kökünden servisleri başlatabilirsiniz. Her iki pencerede de aynı `SERVICE_KEY` değerini kullanın. Demo anahtarını paylaşılan ortamlarda değiştirin.
 

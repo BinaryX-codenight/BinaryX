@@ -10,7 +10,7 @@
     href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
     crossorigin=""
   />
-  <link rel="stylesheet" href="/static/style.css?v=7" />
+  <link rel="stylesheet" href="/static/style.css?v=9" />
 </head>
 <body>
   <header class="ust-bar">
@@ -38,6 +38,11 @@
   <main class="duzen">
     <!-- Sol Panel: Listeler ve Filtreler -->
     <aside class="panel sol-panel">
+      <div class="arama-satir">
+        <input type="search" id="arama" aria-label="Yerleşim, yol ve geçmişte ara" placeholder="Ad, ilçe veya kod ara  ·  /" aria-keyshortcuts="/" />
+        <button id="tekrar" class="btn-kucuk" hidden>Tekrar dene</button>
+      </div>
+      <div id="ag-durum" role="status">Veriler yükleniyor…</div>
       <div class="sekmeler">
         <button class="sekme aktif" data-sekme="yerlesimler">Yerleşimler</button>
         <button class="sekme" data-sekme="yollar">Yollar</button>
@@ -131,6 +136,12 @@
               <option value="4x4">4x4 / ambulans</option>
             </select>
             <button id="btn-rota-bul" class="btn-kucuk">Rota bul</button>
+            <button type="button" id="karsilastir">3 saati karşılaştır</button>
+            <div class="plan-araclari">
+              <button id="gunluk" type="button">24 saatlik plan</button>
+              <button id="kureme" type="button">Küreme önceliği</button>
+              <button id="erisim" type="button">Erişim analizi</button>
+            </div>
             <div id="rota-sonuc" role="status" aria-live="polite">Saat seçip köyden hastaneye rota hesaplayın.</div>
           </div>
         </details>
@@ -154,12 +165,20 @@
     </section>
   </main>
 
-  <div id="toast" class="toast"></div>
+  <dialog id="rapor" aria-labelledby="rapor-baslik">
+    <form method="dialog"><button aria-label="Raporu kapat">Kapat</button></form>
+    <h2 id="rapor-baslik">Rota karşılaştırması</h2>
+    <p id="rapor-alt"></p>
+    <div id="rapor-icerik" tabindex="0" role="status"></div>
+    <button id="indir" disabled>JSON indir</button>
+  </dialog>
+  <div role="status" id="toast" class="toast"></div>
 
   <script
     src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
     crossorigin=""
   ></script>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/operasyon.js?v=9"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

@@ -4,12 +4,13 @@ services:
       context: .
       dockerfile: cekirdek/Dockerfile
     environment:
-      KIS_DB_PATH: /storage/kis_kalkani.db
+      DB_PATH: /app/veritabani/kis_kalkani.db
+      OPERATOR_KEY:
       SERVICE_KEY: ${SERVICE_KEY:-local-demo-only}
     ports: ["127.0.0.1:8000:8000"]
     volumes:
       - ./data:/app/data:ro
-      - database:/storage
+      - core-db:/app/veritabani
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 3s
@@ -33,4 +34,4 @@ services:
       retries: 10
 
 volumes:
-  database:
+  core-db: {}

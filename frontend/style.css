@@ -544,3 +544,39 @@ textarea {
   .ipucu-3d { display: none; }
   .harita-lejant { gap: 5px 9px; font-size: 11px; }
 }
+
+[hidden] { display:none !important; }
+:focus-visible { outline:3px solid #ffc96c; outline-offset:2px; }
+.arama-satir { display:flex; gap:8px; }
+#arama { flex:1; min-width:0; padding:10px; }
+#ag-durum { color:#86dfc6; font-size:12px; padding:6px 2px; }
+#ag-durum[data-uyari="true"], #rapor .uyari { color:#ffcf87; }
+#karsilastir { width:100%; margin-top:6px; color:#bde5ff; }
+#rapor { background:#101f33; color:#edf5ff; border:1px solid #40658a;
+  border-radius:16px; width:min(520px,94vw); padding:22px; overflow-wrap:anywhere; }
+#rapor::backdrop { background:#030b19bf; }
+#rapor form { float:right; }
+#rapor h2 { font-size:19px; margin:4px 0 12px; }
+#rapor-alt { color:#bed1e7; font-size:13px; }
+#rapor-icerik > div { display:grid; grid-template-columns:66px 1fr;
+  border-top:1px solid #304661; padding:16px 0; line-height:1.5; }
+#rapor-icerik strong { color:#91d3ff; font-variant-numeric:tabular-nums; }
+#indir { margin-top:10px; background:#185d99; color:white; }
+button:disabled { opacity:.6; cursor:wait; }
+@media(max-width:960px) {
+  .sol-panel { height: min(580px, 70vh); min-height:380px; }
+  .harita-kapsayici { min-height:530px; }
+  .harita-senaryo-kontrol { width:min(320px, calc(100% - 24px)); }
+  button, select, input { min-height:38px; }
+  .sekmeler .sekme { padding-inline:4px; }
+}
+
+.ust-aksiyon { flex-wrap:wrap; }
+.oge-kart, .mini-satir, .detay-panel { overflow-wrap:anywhere; }
+
+.plan-araclari { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
+.plan-araclari button { font-size:13px; padding:6px; color:#bde5ff; }
+#erisim { grid-column:1 / -1; }
+#rapor { max-height:85dvh; overflow:auto; }
+#rapor-icerik { max-height:50dvh; overflow:auto; }
+#rapor-icerik small { display:block; color:#bccde2; }

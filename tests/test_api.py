@@ -252,3 +252,74 @@ def test_turkish_case_filters(tmp_path):
     client = TestClient(create_app(tmp_path / "test.db"))
     for path in ("/api/yerlesimler?ilce=", "/api/yollar?hava_bolgesi="):
         assert client.get(path + "GÜROYMAK").json() == client.get(path + "Güroymak").json() != []
+
+
+def test_form_errors_do_not_echo_values(tmp_path):
+    client = _client_kur(tmp_path)
+    data = {"kim": ["private-example"], "gerekce": "Tipi", "yeni_durum": "kapali"}
+    response = client.patch("/api/yollar/Y01/durum", json=data)
+    assert response.status_code == 400
+    assert "private-example" not in response.text
+    assert response.json()["errors"][0]["loc"][-1] == "kim"
+    assert client.get("/api/yollar/Y01/gecmis").json() == []
+
+
+def test_frontend_security_and_assets(tmp_path):
+    client = _client_kur(tmp_path)
+    response = client.get("/")
+    assert "object-src 'none'" in response.headers["content-security-policy"]
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/static/operasyon.js").status_code == 200
+
+
+def test_bonus_uclari(tmp_path):
+    client = TestClient(create_app(tmp_path / "bonus.db"))
+    plan = client.get("/api/cikis-plani?baslangic=K08&arac=4x4")
+    assert plan.status_code == 200 and len(plan.json()["saatler"]) == 24
+    assert client.get("/api/cikis-plani?baslangic=K99").status_code == 404
+    assert client.get("/api/cikis-plani?baslangic=K08&arac=kar%20motoru").status_code == 400
+    once = client.get("/api/yollar").json()
+    cevap = client.get("/api/kureme-onceligi?saat=5")
+    assert cevap.status_code == 200
+    oneriler = cevap.json()["oneriler"]
+    assert oneriler and oneriler == sorted(oneriler, key=lambda o: (-o["kurtarilan_nufus"], o["yol_id"]))
+    assert client.get("/api/yollar").json() == once
+    for yol in ("/api/kureme-onceligi", "/api/erisim-analizi"):
+        for hata in ("saat=24", "saat=-1", "saat=5&arac=yanlis"):
+            assert client.get(yol + "?" + hata).status_code == 400
+
+
+def test_erisim_arac_ve_eski_sema(tmp_path):
+    client = TestClient(create_app(tmp_path / "bonus.db"))
+    eski = client.get("/api/erisim-analizi").json()
+    assert set(eski) == {"ulasabilen_koy_sayisi", "ulasilamayan_koy_sayisi",
+                         "ulasilamayan_koyler", "ulasilamayan_toplam_nufus"}
+    assert client.get("/api/erisim-analizi?arac=standart").json() == eski
+    for arac in ("4x4", "standart"):
+        durum = client.get(f"/api/erisim-analizi?saat=6&arac={arac}").json()
+        assert (durum["saat"], durum["arac"]) == (6, arac)
+        assert ("K08" in {k["id"] for k in durum["ulasilamayan_koyler"]}) == (arac == "standart")
+
+
+def test_operator_yazma_korumasi(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPERATOR_KEY", "k")
+    client = _client_kur(tmp_path)
+    yol = "/api/yollar/Y01/durum"
+    veri = dict(kim="Operatör", gerekce="Yoğun kar", yeni_durum="kapali")
+    for metot, adres in [("PATCH", yol), ("PUT", yol), ("POST", "/api/kapatma-uygula"),
+                         ("POST", "/api/yollar/sifirla"), ("POST", "/api/ice-aktar")]:
+        for headers in ({}, {"X-Operator-Key": "yanlis"}):
+            cevap = client.request(metot, adres, headers=headers, json=veri)
+            assert cevap.status_code == 401
+            assert cevap.json() == {"detail": "Operatör anahtarı gerekli."}
+    assert client.get("/api/yollar/Y01/gecmis").json() == []
+    assert client.patch(yol, json=veri, headers={"X-Operator-Key": "k"}).status_code == 200
+    assert len(client.get("/api/yollar/Y01/gecmis").json()) == 1
+    monkeypatch.delenv("OPERATOR_KEY")
+    assert client.patch(yol, json={**veri, "yeni_durum": "acik"}).status_code == 200
+
+
+def test_eksik_veritabani_klasoru(tmp_path):
+    db = tmp_path / "eksik" / "veritabani" / "kis_kalkani.db"
+    init_db(db)
+    assert db.is_file()

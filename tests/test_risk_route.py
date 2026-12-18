@@ -203,3 +203,42 @@ def test_access_tracks_hour(tmp_path):
     for hour, blocked in [(5, True), (6, False)]:
         rows = client.get(f"/api/erisim-analizi?saat={hour}").json()["ulasilamayan_koyler"]
         assert ("K15" in {row["id"] for row in rows}) == blocked
+
+
+def test_cikis_plani_k08():
+    from backend.risk import load_weather_index
+    from backend.rota import cikis_plani
+
+    data = json.loads((DATA_DIR / "yerlesimler.json").read_text(encoding="utf-8"))
+    yerler = data["merkezler"] + [dict(k, hastane=False) for k in data["koyler"]]
+    yollar = json.loads((DATA_DIR / "yollar.json").read_text(encoding="utf-8"))
+    hava = load_weather_index(DATA_DIR / "hava.json")
+    plan = cikis_plani("K08", yerler, yollar, hava, "4x4")
+    saatler = plan["saatler"]
+    assert [r["saat"] for r in saatler] == list(range(24))
+    assert saatler[5]["durum"] == "ULASILAMAZ"
+    assert saatler[5]["kapali_yollar"] == ["Y19", "Y20"]
+    assert saatler[5]["riskli_yollar"] == []
+    for saat, maliyet, rota in [(6, 33, ["Y20"]), (7, 29, ["Y19", "Y18", "Y17"])]:
+        row = saatler[saat]
+        assert (row["hedef"], row["maliyet"], row["yollar"]) == ("MUT", maliyet, rota)
+    assert saatler[7]["riskli_yollar"] == ["Y19", "Y20"]
+    assert plan["en_erken_ulasilabilir_saat"] == 6
+    assert plan["en_ucuz"] == dict(saat=7, maliyet=29, hedef="MUT", yollar=["Y19", "Y18", "Y17"])
+    kapali = cikis_plani("K08", yerler, [dict(y, durum="kapali") for y in yollar], hava, "4x4")
+    assert kapali["en_ucuz"] is None and kapali["en_erken_ulasilabilir_saat"] is None
+
+
+def test_kureme_siralama_ve_veri_butunlugu():
+    from backend.rota import kureme_onceligi
+
+    yerler = [dict(id="H", tur="merkez", hastane=True)]
+    yerler += [dict(id=k, tur="koy", hastane=False, nufus=n)
+               for k, n in [("A", 70), ("B", 100), ("C", 70), ("D", 0)]]
+    yollar = [dict(id="Y" + k, baslangic=k, bitis="H", uzunluk_km=3, durum="kapali")
+              for k in "DCBA"]
+    durum = kureme_onceligi(yerler, yollar, "4x4")
+    assert durum["izole_nufus"] == 240
+    assert [o["yol_id"] for o in durum["oneriler"]] == ["YB", "YA", "YC", "YD"]
+    assert durum["oneriler"][0] == dict(yol_id="YB", kurtarilan_koyler=["B"], kurtarilan_nufus=100)
+    assert all(y["durum"] == "kapali" for y in yollar)

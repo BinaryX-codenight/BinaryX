@@ -3,6 +3,8 @@ from heapq import heappop, heappush
 from math import inf
 from typing import Any
 
+from backend.risk import score_roads
+
 
 ARAC_TIPLERI = ("standart", "4x4")
 
@@ -87,3 +89,55 @@ def en_yakin_hastane(
         "yerlesimler": list(reversed(yerlesim_ids)),
         "arac": arac,
     }
+
+
+def cikis_plani(kaynak_id, yerlesimler, yollar, hava_index, arac):
+    """Her tam saat için rota, çıkış koşulları ve günlük seçenekleri hesaplar."""
+    adlar = {y["id"]: y["ad"] for y in yerlesimler}
+    saatler = []
+    ilk = en_ucuz = None
+    for saat in range(24):
+        skorlar = score_roads(yollar, hava_index, saat)
+        rota = en_yakin_hastane(kaynak_id, yerlesimler, skorlar, arac)
+        ilgili = [y for y in skorlar if y["id"] in rota["yollar"]
+                  or kaynak_id in (y["baslangic"], y["bitis"])]
+        satir = {
+            "saat": saat, "durum": rota["durum"], "hedef": rota["hedef"],
+            "hastane": adlar.get(rota["hedef"]), "maliyet": rota["maliyet"],
+            "yollar": rota["yollar"],
+            "kapali_yollar": sorted(y["id"] for y in ilgili if y["durum"] == "kapali"),
+            "riskli_yollar": sorted(y["id"] for y in ilgili if y["durum"] == "riskli"),
+        }
+        saatler.append(satir)
+        if rota["durum"] == "bulundu":
+            if ilk is None:
+                ilk = saat
+            if en_ucuz is None or satir["maliyet"] < en_ucuz["maliyet"]:
+                en_ucuz = {k: satir[k] for k in ("saat", "maliyet", "hedef", "yollar")}
+    return {"baslangic": kaynak_id, "arac": arac, "saatler": saatler,
+            "en_erken_ulasilabilir_saat": ilk, "en_ucuz": en_ucuz}
+
+
+def izole_koyler(yerlesimler, yollar, arac):
+    """Mevcut rota motoruyla hastaneye erişemeyen köyleri bulur."""
+    return [k for k in yerlesimler if k.get("tur") == "koy"
+            and en_yakin_hastane(k["id"], yerlesimler, yollar, arac)["durum"] == "ULASILAMAZ"]
+
+
+def kureme_onceligi(yerlesimler, yollar_skorlu, arac):
+    """Kapalı yolları tek tek açarak erişim kazanan nüfusu karşılaştırır."""
+    izole = izole_koyler(yerlesimler, yollar_skorlu, arac)
+    oneriler = []
+    for i, yol in enumerate(yollar_skorlu):
+        if yol["durum"] != "kapali":
+            continue
+        senaryo = list(yollar_skorlu)
+        senaryo[i] = {**yol, "durum": "acik"}
+        kurtarilan = [k for k in izole if en_yakin_hastane(
+            k["id"], yerlesimler, senaryo, arac)["durum"] == "bulundu"]
+        oneriler.append({"yol_id": yol["id"],
+                         "kurtarilan_koyler": sorted(k["id"] for k in kurtarilan),
+                         "kurtarilan_nufus": sum(k["nufus"] or 0 for k in kurtarilan)})
+    oneriler.sort(key=lambda o: (-o["kurtarilan_nufus"], o["yol_id"]))
+    return {"arac": arac, "izole_koyler": sorted(k["id"] for k in izole),
+            "izole_nufus": sum(k["nufus"] or 0 for k in izole), "oneriler": oneriler}

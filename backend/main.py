@@ -1,4 +1,3 @@
-from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
@@ -27,8 +26,8 @@ from backend.models import (
     DurumGuncelleIstek,
 )
 from backend.risk import load_weather_index, score_roads, weather_for
-from backend.service import authenticate
-from backend.rota import en_yakin_hastane
+from backend.service import authenticate, operator_dogrula
+from backend.rota import ARAC_TIPLERI, cikis_plani, en_yakin_hastane, izole_koyler, kureme_onceligi
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -62,19 +61,26 @@ def create_app(
     weather_lock = Lock()
 
     def weather_snapshot(roads, hour):
-        # Cache only complete hourly snapshots, shared across public and agent calls.
+        """Tek okuma ile istenen saatleri alır, eksik saatlerde son sağlam veriyi kullanır."""
+        saatler = range(24) if hour is None else [hour]
+        bolgeler = {y["hava_bolgesi"] for y in roads}
         with weather_lock:
             try:
                 index = load_weather_index(hava_path)
-                if not index or any(weather_for(index, r["hava_bolgesi"], hour) is None for r in roads):
-                    raise ValueError("Eksik hava verisi")
-                last_good[hour] = {k: v for k, v in index.items() if k[1] == hour}
-                return index, "güncel"
             except (OSError, ValueError, OverflowError):
-                index = last_good.get(hour, hava_index)
-                if not index or any(weather_for(index, r["hava_bolgesi"], hour) is None for r in roads):
-                    raise HTTPException(503, "Bu saat için hava verisi yok.")
-                return index, "son bilinen"
+                index = {}
+            kaynak = "güncel"
+            sonuc = {}
+            for saat in saatler:
+                veri = index
+                if not veri or any(weather_for(veri, b, saat) is None for b in bolgeler):
+                    veri = last_good.get(saat, hava_index)
+                    kaynak = "son bilinen"
+                if not veri or any(weather_for(veri, b, saat) is None for b in bolgeler):
+                    raise HTTPException(503, f"{saat:02d}:00 için hava verisi yok.")
+                last_good[saat] = {k: v for k, v in veri.items() if k[1] == saat}
+                sonuc.update(last_good[saat])
+        return sonuc, kaynak
 
     # Uygulama olusturulurken tablolar kurulur ve data/ altindaki JSON dosyalari ice aktarilir
     init_db(db_path)
@@ -98,14 +104,22 @@ def create_app(
     # FastAPI normalde hatali isteklerde 422 doner; ister 1.7 icin bunu 400 Bad Request'e ceviriyoruz
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(_request: Request, exc: RequestValidationError):
+        # Do not reflect raw form values or binary request bodies in error responses.
+        errors = [{k: error[k] for k in ("loc", "msg", "type")} for error in exc.errors()]
         return JSONResponse(
             status_code=400,
-            content={"detail": "Gecersiz istek verisi.", "errors": exc.errors()},
+            content={"detail": "Gecersiz istek verisi.", "errors": errors},
         )
 
     @app.middleware("http")
     async def no_cache_frontend(request: Request, call_next):
         response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path == "/":
+            response.headers["Content-Security-Policy"] = (
+                "script-src 'self' https://unpkg.com; worker-src 'self' blob:; "
+                "object-src 'none'; base-uri 'none'; form-action 'self'"
+            )
         if request.url.path == "/" or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
         return response
@@ -124,12 +138,12 @@ def create_app(
             "gecmis_sayisi": gecmis_sayisi,
         }
 
-    @app.post("/api/ice-aktar")
+    @app.post("/api/ice-aktar", dependencies=[Depends(operator_dogrula)])
     def json_ice_aktar(force: bool = False):
         init_db(db_path)
         return import_json_data(db_path, force=force)
 
-    @app.post("/api/kapatma-uygula")
+    @app.post("/api/kapatma-uygula", dependencies=[Depends(operator_dogrula)])
     def kapatma_uygula(kapatma_data: Optional[dict] = Body(default=None)):
         """Toplu kapatma JSON verisini uygular; govde bos ise data/S1_kapatma_listesi.json kullanir."""
         if kapatma_data is None:
@@ -148,7 +162,7 @@ def create_app(
         )
         return sonuc
 
-    @app.post("/api/yollar/sifirla")
+    @app.post("/api/yollar/sifirla", dependencies=[Depends(operator_dogrula)])
     def yol_durumlarini_sifirla(istek: Optional[dict] = Body(default=None)):
         """Degistirilmis yol durumlarini yollar.json'daki baslangic durumlarina geri alir."""
         istek = istek or {}
@@ -172,41 +186,44 @@ def create_app(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 
-    @app.get("/api/erisim-analizi")
-    def hastane_erisim_analizi(saat: Optional[int] = Query(None, ge=0, le=23)):
-        """Kapali olmayan yollari (acik + riskli) kullanarak hastaneye ulasamayan koyleri hesaplar."""
+    def ulasim_verisi(arac):
+        """Sorgu için yerleşim ve yolları tutarlı sırada okur."""
+        if arac not in ARAC_TIPLERI:
+            raise HTTPException(400, "Araç standart veya 4x4 olmalı.")
         with get_connection(db_path) as conn:
-            yerlesimler = [_row_to_yerlesim(r) for r in conn.execute("SELECT * FROM yerlesimler ORDER BY id ASC").fetchall()]
-            yollar = [dict(r) for r in conn.execute("SELECT * FROM yollar").fetchall()]
+            conn.execute("BEGIN")
+            yerler = [_row_to_yerlesim(r) for r in conn.execute("SELECT * FROM yerlesimler ORDER BY id")]
+            yollar = [dict(r) for r in conn.execute("SELECT * FROM yollar ORDER BY id")]
+        return yerler, yollar
 
+    @app.get("/api/cikis-plani")
+    @app.get("/internal/cikis-plani", dependencies=[Depends(authenticate)])
+    def gunluk_cikis_plani(baslangic: str = Query(min_length=1), arac: str = "4x4"):
+        """Günün 24 tam saatini aynı hava dosyasından karşılaştırır."""
+        yerler, yollar = ulasim_verisi(arac)
+        if not any(y["id"] == baslangic for y in yerler):
+            raise HTTPException(404, "Yerleşim bulunamadı.")
+        gun, kaynak = weather_snapshot(yollar, None)
+        return {**cikis_plani(baslangic, yerler, yollar, gun, arac), "hava_verisi": kaynak}
+
+    @app.get("/api/kureme-onceligi")
+    def kar_kureme_onceligi(saat: int = Query(ge=0, le=23), arac: str = "4x4"):
+        """Küreme senaryolarını veritabanına yazmadan sıralar."""
+        yerler, yollar = ulasim_verisi(arac)
+        index, _ = weather_snapshot(yollar, saat)
+        return {"saat": saat, **kureme_onceligi(yerler, score_roads(yollar, index, saat), arac)}
+
+    @app.get("/api/erisim-analizi")
+    def hastane_erisim_analizi(saat: Optional[int] = Query(None, ge=0, le=23), arac: str = "4x4"):
+        """Saat yoksa eski manuel erişim hesabını korur."""
+        yerler, yollar = ulasim_verisi(arac)
         if saat is not None:
             index, _ = weather_snapshot(yollar, saat)
             yollar = score_roads(yollar, index, saat)
-
-        # Kapali yollar gecilemez, acik ve riskli yollar gecilebilir sayilir
-        komsuluk = defaultdict(list)
-        for y in yollar:
-            if y["durum"] != "kapali":
-                komsuluk[y["baslangic"]].append(y["bitis"])
-                komsuluk[y["bitis"]].append(y["baslangic"])
-
-        # Tum hastanelerden BFS baslatarak ulasilabilen tum yerlesimleri bul
-        hastane_idleri = [y["id"] for y in yerlesimler if y["hastane"]]
-        ziyaret = set(hastane_idleri)
-        kuyruk = deque(hastane_idleri)
-        while kuyruk:
-            su_an = kuyruk.popleft()
-            for komsu in komsuluk[su_an]:
-                if komsu not in ziyaret:
-                    ziyaret.add(komsu)
-                    kuyruk.append(komsu)
-
-        koyler = [y for y in yerlesimler if y["tur"] == "koy"]
-        ulasilamayan = [k for k in koyler if k["id"] not in ziyaret]
-        ulasabilen = [k for k in koyler if k["id"] in ziyaret]
-
+        ulasilamayan = izole_koyler(yerler, yollar, arac if saat is not None else "4x4")
         return {
-            "ulasabilen_koy_sayisi": len(ulasabilen),
+            **({"saat": saat, "arac": arac} if saat is not None else {}),
+            "ulasabilen_koy_sayisi": sum(y["tur"] == "koy" for y in yerler) - len(ulasilamayan),
             "ulasilamayan_koy_sayisi": len(ulasilamayan),
             "ulasilamayan_koyler": ulasilamayan,
             "ulasilamayan_toplam_nufus": sum(k["nufus"] or 0 for k in ulasilamayan),
@@ -426,8 +443,8 @@ def create_app(
             ).fetchall()
         return {**dict(yol), "gecmis": [dict(g) for g in gecmis]}
 
-    @app.patch("/api/yollar/{yol_id}/durum")
-    @app.put("/api/yollar/{yol_id}/durum")
+    @app.patch("/api/yollar/{yol_id}/durum", dependencies=[Depends(operator_dogrula)])
+    @app.put("/api/yollar/{yol_id}/durum", dependencies=[Depends(operator_dogrula)])
     def yol_durumu_guncelle(yol_id: str, istek: DurumGuncelleIstek):
         yeni_durum = istek.yeni_durum.strip()
         kim = istek.kim.strip()

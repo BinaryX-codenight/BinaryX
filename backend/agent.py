@@ -21,12 +21,14 @@ def normalize(text):
 def parse(question, places):
     text = normalize(question)
     times = re.findall(r"\b(?:saat\s*(\d{1,2})\b(?![:.]?\d)|(\d{1,2})[:.](\d{2})(?=\b|da\b|de\b|ta\b|te\b))", text)
-    if len(times) != 1:
+    hour = None
+    if len(times) == 1:
+        short, hour, minutes = times[0]
+        hour = int(short or hour)
+        if hour > 23 or minutes not in ("", "00"):
+            raise HTTPException(400, "Motor yalnızca tam saatleri destekliyor.")
+    elif times or not any(t in text for t in ("ne zaman", "hangi saatte", "en erken")):
         raise HTTPException(400, "Tek bir saat belirtin (ör. 10:00).")
-    short, hour, minutes = times[0]
-    hour = int(short or hour)
-    if hour > 23 or minutes not in ("", "00"):
-        raise HTTPException(400, "Motor yalnızca tam saatleri destekliyor.")
     matches = [p for p in places if any(
         re.search(r"\b" + re.escape(normalize(value)) + r"(?:dan|den|tan|ten)?\b", text)
         for value in (p["ad"], p["id"])
@@ -36,7 +38,30 @@ def parse(question, places):
     vehicle = "4x4" if re.search(r"4\s*[x×]\s*4|dort ceker|\bambulans", text) else "standart"
     if "standart" in text and vehicle == "4x4":
         raise HTTPException(400, "Ambulans 4x4 kabul edilir. Tek araç tipi belirtin.")
-    return dict(baslangic=matches[0]["id"], saat=hour, arac=vehicle)
+    params = dict(baslangic=matches[0]["id"], arac=vehicle)
+    if hour is not None:
+        params["saat"] = hour
+    return params
+
+
+def plan_cevabi(soru, plan):
+    """Çekirdeğin seçtiği saatleri hesap yapmadan aktarır."""
+    ilk = plan["en_erken_ulasilabilir_saat"]
+    ucuz = plan["en_ucuz"]
+    rota = []
+    cevap = "Gün boyunca ulaşılabilir hastane yok."
+    if ilk is not None:
+        satir = plan["saatler"][ilk]
+        rota = satir["yollar"]
+        arac = "4x4 ambulans" if plan["arac"] == "4x4" else "standart araç"
+        cevap = (f"{plan['baslangic']} için {arac} en erken saat {ilk:02d}:00 çıkışıyla "
+                 f"{satir['hastane']} hastanesine {satir['maliyet']:g} birim maliyetle ulaşır. "
+                 f"En ucuz çıkış {ucuz['saat']:02d}:00 ({ucuz['maliyet']:g} birim).")
+    if plan["hava_verisi"] != "güncel":
+        cevap += " Son bilinen hava verisi kullanıldı."
+    log.info("Çıkış planı hazır, ilk saat=%s", ilk)
+    return {"soru": soru, "cevap": cevap, "plan": plan, "rota": rota,
+            "baslangic": plan["baslangic"], "arac": plan["arac"], "hava_verisi": plan["hava_verisi"]}
 
 
 def explain(road):
@@ -64,6 +89,10 @@ def ask(soru: str = Body(embed=True, min_length=1, max_length=1000)):
             places = client.get("/internal/yerlesimler").raise_for_status().json()
             log.info("Yerleşimler alındı, soru çözümleniyor")
             params = parse(soru, places)
+            if "saat" not in params:
+                log.info("Çıkış planı isteniyor %s", params)
+                plan = client.get("/internal/cikis-plani", params=params).raise_for_status().json()
+                return plan_cevabi(soru, plan)
             log.info("Soru çözümlendi, risk ve rota isteniyor %s", params)
             result = client.get("/internal/karar", params=params).raise_for_status().json()
     except HTTPException as exc:

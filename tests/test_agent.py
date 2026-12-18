@@ -92,3 +92,26 @@ def test_question_variants(services, soru):
     assert result["arac"] == "4x4"
     assert result["rota"] == route["yollar"]
     assert str(route["maliyet"]) in result["cevap"]
+
+
+@pytest.mark.parametrize("ifade", ["ne zaman", "hangi saatte", "en erken"])
+def test_ajan_cikis_plani(services, ifade):
+    core, client, weather = services
+    url = "/internal/cikis-plani?baslangic=K08&arac=4x4"
+    assert core.get(url).status_code == 401
+    body = {"soru": f"K08'den 4x4 ambulans {ifade} çıkmalı?"}
+    response = client.post("/sor", json=body)
+    assert response.status_code == 200
+    sonuc = response.json()
+    assert "06:00" in sonuc["cevap"] and "Mutki" in sonuc["cevap"] and "07:00" in sonuc["cevap"]
+    assert sonuc["plan"] == core.get("/api/cikis-plani?baslangic=K08").json()
+    weather.unlink()
+    assert "Son bilinen" in client.post("/sor", json=body).json()["cevap"]
+
+
+def test_ajan_gun_boyu_kapali(services):
+    core, client, _ = services
+    core.post("/api/kapatma-uygula", json={"kapatilan_yollar": ["Y19", "Y20"]})
+    sonuc = client.post("/sor", json={"soru": "K08 ambulans ne zaman gidebilir?"}).json()
+    assert sonuc["cevap"] == "Gün boyunca ulaşılabilir hastane yok."
+    assert sonuc["rota"] == []
