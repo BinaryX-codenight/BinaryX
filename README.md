@@ -192,6 +192,17 @@ python -m uvicorn backend.main:app --port 8000
 $env:SERVICE_KEY = "local-demo-only"
 python -m uvicorn backend.agent:app --port 8001
 ```
+## Geliştirilebilecek kısımlar
+
+Gece içinde süre yetmediği için aşağıdakiler sonraki adım olarak bırakıldı:
+
+- **Modül 3 için PR akışı.** Modül 3 doğrudan birleştirildi. Sonraki değişiklikler `feature/*` → `dev` → `main` PR'larıyla, CI geçtikten sonra birleştirilmeli.
+- **Çevrimdışı harita.** MapLibre GL JS ve harita katmanları çevrimiçi kaynaklardan yükleniyor. İnternet yokken haritanın açılması için kütüphane `frontend/` altından sunulabilir ve yerel bir şematik katman eklenebilir.
+- **Bağımlılık sürümlerinin sabitlenmesi.** `requirements.txt` içindeki `>=` sürümleri sabit sürümlerle değiştirilmeli. Böylece kurulum her makinede aynı sonucu verir ve Starlette'in `httpx` test istemcisi uyarısı giderilir.
+- **Yetkilendirme.** Operatör koruması tek bir paylaşılan anahtarla (`OPERATOR_KEY`) çalışıyor. Kullanıcı bazlı giriş eklenirse durum geçmişindeki `kim` alanı da otomatik ve güvenilir dolar.
+- **Ajanın dil anlama kapsamı.** Kural tabanlı çözümleyici tek yerleşim ve tam saat bekliyor. Birden fazla yerleşim, "yarım saat sonra" gibi göreli zamanlar ve yazım hataları için kapsam genişletilebilir.
+- **Uçtan uca testler.** Arayüz (harita, filtreler, operasyon paneli) için tarayıcı tabanlı testler eklenebilir.
+
 
 ## İsterlerin kod ve API karşılıkları
 
