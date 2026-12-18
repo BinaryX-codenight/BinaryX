@@ -72,6 +72,7 @@ Uygulama açılışta `kis_kalkani.db` SQLite veritabanını oluşturur ve verit
 | `PATCH` | `/api/yollar/{id}/durum` | Yol durumunu elle günceller ve geçmişe yazar (`404` yol yoksa, `400` geçersiz durum/eksik alan) |
 | `GET` | `/api/yollar/{id}/gecmis` | Belirli bir yolun durum değişiklik geçmişi |
 | `GET` | `/api/gecmis` | Tüm yollar için son durum değişiklikleri |
+| `GET` | `/api/hastane-onerisi?baslangic=K15&arac=4x4&saat=7` | Normal rota, ulaşılabilir diğer hastaneler ve yoğunluk önerisi |
 | `GET` | `/api/cikis-plani?baslangic=K08&arac=4x4` | 24 saatlik plan, ilk erişim ve en düşük maliyet |
 | `GET` | `/internal/cikis-plani?baslangic=K08&arac=4x4` | Ajan için aynı plan, `X-Service-Key` zorunlu |
 | `GET` | `/api/kureme-onceligi?saat=5&arac=4x4` | Kapalı yolların tek tek açılmasıyla erişim kazanacak nüfus |
@@ -82,6 +83,21 @@ Uygulama açılışta `kis_kalkani.db` SQLite veritabanını oluşturur ve verit
 - **Kalıcı veritabanı.** `backend/db.py` içindeki `get_connection`, `DB_PATH` klasörünü gerektiğinde oluşturur ve Compose yol durumlarını `core-db` biriminde saklar.
 - **Operatör koruması.** `backend/service.py` içindeki `operator_dogrula`, `OPERATOR_KEY` boş olmayan bir değere ayarlandığında yalnızca yazma isteklerinde `X-Operator-Key` başlığını doğrular.
 - **Saatlik çıkış planı.** `backend/rota.py` içindeki `cikis_plani`, `GET /api/cikis-plani?baslangic=K08&arac=4x4` üzerinden 24 saati karşılaştırır ve en erken erişim ile en düşük maliyetli çıkışı gösterir.
+
+### Hastane ve trafik yoğunluğuna göre alternatif
+
+**Simülasyon.** Doluluk ve trafik oranları örnek verilerdir. Gerçek hasta kabul durumunu, seyahat süresini veya canlı trafik akışını göstermez. Karar destek ekranı sevk işlemi yapmaz.
+
+**Denemek için** Saat ve rota panelinden Bozdağ (K15), 07.00 ve 4x4 seçip **Rota bul** düğmesine basın. **Hastaneleri karşılaştır** ile seçenekleri inceleyin. **Haritada göster** yalnızca seçilen güzergâhı vurgular. Saat, araç veya yol durumu değiştiğinde seçenekler yeniden hesaplanır.
+
+| Başlangıç verileriyle 07.00 | Yol | Yol maliyeti | Doluluk | Trafik | Karşılaştırma puanı |
+|---|---|---:|---:|---:|---:|
+| Güroymak (normal) | Y29 → Y28 | 19,5 | %94 | %84,6 | 54,80 |
+| Bitlis Merkez (öneri) | Y30 → Y13 | 29 | %32 | %15,6 | 39,93 |
+
+`backend/rota.py` içindeki `hastane_onerisi` her hastane için mevcut motorun en düşük maliyetli geçerli rotasını kullanır. Kapalı yollar ve standart araç için riskli yollar elenir. Trafik oranı yol uzunluğuna göre ağırlıklı ortalamadır. Örnek karşılaştırma puanı `yol maliyeti × (1 + trafik / 100) + doluluk / 5` olarak hesaplanır. Bu ağırlıklar demo tercihleridir. Bir başka hastane ancak puanı daha düşükse ve rotasında daha fazla riskli yol yoksa önerilir. `/api/rota`, günlük plan ve ajan aynı temel maliyeti kullanmaya devam eder.
+
+`data/yogunluk.json` içinde `hastaneler` ve `yollar` anahtarları kimlik bazında 0–100 arasında varsayılan yüzdeler içerir. `saatler` altındaki 0–23 saat kayıtları yalnızca belirtilen değerleri değiştirir. Dosya her sorguda okunur. Eksik veya geçersiz yüzdeler sıfır kabul edilmez. Normal rotanın puanı hesaplanamazsa otomatik öneri yapılmaz.
 
 ### Plan ve küreme örnekleri
 
@@ -115,7 +131,7 @@ GitHub Actions, her push ve pull request'te bu testleri otomatik çalıştırır
 
 ### Doğrulanmış test sonuçları
 
-Bonus özellikleri içeren sürümde `python -m pytest -v` ile **43/43 test** yerel ortamda geçti. [Güncel pytest ve Docker Compose sonuçlarını GitHub Actions üzerinde inceleyin](https://github.com/BinaryX-codenight/BinaryX/actions/workflows/tests.yml?query=branch%3Amain).
+Bonus özellikleri içeren sürümde `python -m pytest -v` ile **45/45 test** yerel ortamda geçti. [Güncel pytest ve Docker Compose sonuçlarını GitHub Actions üzerinde inceleyin](https://github.com/BinaryX-codenight/BinaryX/actions/workflows/tests.yml?query=branch%3Amain).
 
 Ekran Görüntüsü Örneği:
 <img width="1681" height="642" alt="image" src="https://github.com/user-attachments/assets/3424ee80-9f0c-4c00-b2bc-ced422e0466d" />

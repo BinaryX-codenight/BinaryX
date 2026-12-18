@@ -580,3 +580,17 @@ button:disabled { opacity:.6; cursor:wait; }
 #rapor { max-height:85dvh; overflow:auto; }
 #rapor-icerik { max-height:50dvh; overflow:auto; }
 #rapor-icerik small { display:block; color:#bccde2; }
+
+#islem-sonucu { color:#bde5ff; flex-basis:100%; font-size:13px; }
+#hastane-ozet { margin:8px 0; padding:10px; background:#102940; border-radius:9px;
+  border-left:3px solid #64d6c3; font-size:13px; line-height:1.6; }
+#hastane-ozet strong { color:#8fdfd3; }
+#secenekler { width:100%; margin-top:7px; }
+#hastaneler { width:min(540px,94vw); background:var(--panel); color:var(--text);
+  border:1px solid #365a7b; border-radius:15px; max-height:86dvh; padding:20px; }
+#hastaneler::backdrop { background:#07121fce; }
+#hastaneler form { float:right; }
+#hastaneler h2 { font-size:18px; margin:6px 0; }
+#hastaneler p, #hastaneler article div { color:#bfd2eb; font-size:13px; margin:6px 0; }
+#hastaneler article { margin-top:10px; padding:12px; border:1px solid var(--line); border-radius:9px; }
+#hastaneler .onerilen { background:#103235; border-color:#399c93; color:#93ecd9; }

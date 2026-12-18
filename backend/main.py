@@ -27,7 +27,7 @@ from backend.models import (
 )
 from backend.risk import load_weather_index, score_roads, weather_for
 from backend.service import authenticate, operator_dogrula
-from backend.rota import ARAC_TIPLERI, cikis_plani, en_yakin_hastane, izole_koyler, kureme_onceligi
+from backend.rota import ARAC_TIPLERI, hastane_onerisi, cikis_plani, en_yakin_hastane, izole_koyler, kureme_onceligi
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -195,6 +195,24 @@ def create_app(
             yerler = [_row_to_yerlesim(r) for r in conn.execute("SELECT * FROM yerlesimler ORDER BY id")]
             yollar = [dict(r) for r in conn.execute("SELECT * FROM yollar ORDER BY id")]
         return yerler, yollar
+
+    @app.get("/api/hastane-onerisi")
+    def hastane_karsilastir(baslangic: str, saat: int = Query(ge=0, le=23), arac: str = "4x4"):
+        """Seçilen saat için yol, trafik ve hastane yükünü birlikte gösterir."""
+        yerler, yollar = ulasim_verisi(arac)
+        if not any(y["id"] == baslangic for y in yerler):
+            raise HTTPException(404, "Yerleşim bulunamadı.")
+        index, kaynak = weather_snapshot(yollar, saat)
+        skorlar = score_roads(yollar, index, saat)
+        try:
+            veri = json.loads((DATA_DIR / "yogunluk.json").read_text(encoding="utf-8-sig"))
+            saatlik = veri.get("saatler", {}).get(str(saat), {})
+            doluluk = {**veri["hastaneler"], **saatlik.get("hastaneler", {})}
+            trafik = {**veri["yollar"], **saatlik.get("yollar", {})}
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            doluluk, trafik = {}, {}
+        return {"saat": saat, "hava_verisi": kaynak, "veri_turu": "simülasyon",
+                **hastane_onerisi(baslangic, yerler, skorlar, arac, doluluk, trafik)}
 
     @app.get("/api/cikis-plani")
     @app.get("/internal/cikis-plani", dependencies=[Depends(authenticate)])

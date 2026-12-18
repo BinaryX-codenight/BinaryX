@@ -10,7 +10,7 @@
     href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
     crossorigin=""
   />
-  <link rel="stylesheet" href="/static/style.css?v=9" />
+  <link rel="stylesheet" href="/static/style.css?v=10" />
 </head>
 <body>
   <header class="ust-bar">
@@ -23,11 +23,12 @@
       <span class="rozet kotu" title="Seçilen saatte 4x4 ile hastaneye erişim" id="ozet-erisim">Ulaşılamayan: 0 Köy (0 Nüfus)</span>
     </div>
     <div class="ust-aksiyon">
-      <a href="/docs" target="_blank" class="link-btn">API Docs</a>
+      <a href="/docs" target="_blank" rel="noopener" class="link-btn">API Docs</a>
       <button id="btn-kapatma-uygula" class="btn-kucuk" title="data/S1_kapatma_listesi.json dosyasındaki yolları kapat">S1 Kapatma Uygula</button>
       <button id="btn-durum-sifirla" class="btn-kucuk" title="Tüm yol durumlarını yollar.json başlangıç haline döndür">Durumları Sıfırla</button>
       <button id="btn-ice-aktar" class="btn-kucuk" title="data/ klasöründen JSON verilerini yeniden içe aktar">Veriyi Yenile</button>
     </div>
+    <output id="islem-sonucu" hidden></output>
   </header>
 
   <div id="bos-uyari" class="uyari-serit gizli">
@@ -136,13 +137,19 @@
               <option value="4x4">4x4 / ambulans</option>
             </select>
             <button id="btn-rota-bul" class="btn-kucuk">Rota bul</button>
+            <div id="rota-sonuc" role="status" aria-live="polite">Saat seçip köyden hastaneye rota hesaplayın.</div>
+            <section id="hastane-ozet" hidden>
+              <strong>Yoğunluk simülasyonu</strong>
+              <div id="yuk-ozet"></div>
+              <div id="oneri-ozet"></div>
+              <button id="secenekler" type="button">Hastaneleri karşılaştır</button>
+            </section>
             <button type="button" id="karsilastir">3 saati karşılaştır</button>
             <div class="plan-araclari">
               <button id="gunluk" type="button">24 saatlik plan</button>
               <button id="kureme" type="button">Küreme önceliği</button>
               <button id="erisim" type="button">Erişim analizi</button>
             </div>
-            <div id="rota-sonuc" role="status" aria-live="polite">Saat seçip köyden hastaneye rota hesaplayın.</div>
           </div>
         </details>
         <div id="harita"></div>
@@ -172,13 +179,15 @@
     <div id="rapor-icerik" tabindex="0" role="status"></div>
     <button id="indir" disabled>JSON indir</button>
   </dialog>
+  <dialog id="hastaneler" aria-labelledby="hastane-baslik">
+    <form method="dialog"><button>Kapat</button></form>
+    <h2 id="hastane-baslik">Hastane seçenekleri</h2>
+    <p>Simülasyon · Trafik ve doluluk örnek değerlerdir. Düşük puan daha avantajlıdır. Puan, yolculuk süresi değildir.</p>
+    <div id="hastane-liste"></div>
+  </dialog>
   <div role="status" id="toast" class="toast"></div>
 
-  <script
-    src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
-    crossorigin=""
-  ></script>
-  <script src="/static/operasyon.js?v=9"></script>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/operasyon.js?v=10"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

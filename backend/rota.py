@@ -141,3 +141,70 @@ def kureme_onceligi(yerlesimler, yollar_skorlu, arac):
     oneriler.sort(key=lambda o: (-o["kurtarilan_nufus"], o["yol_id"]))
     return {"arac": arac, "izole_koyler": sorted(k["id"] for k in izole),
             "izole_nufus": sum(k["nufus"] or 0 for k in izole), "oneriler": oneriler}
+
+
+def hastane_onerisi(kaynak, yerler, yollar, arac, doluluk, trafik):
+    """Normal rotayı koruyarak hastanelerin senaryo puanlarını karşılaştırır."""
+    normal = en_yakin_hastane(kaynak, yerler, yollar, arac)
+    hastaneler = {y["id"]: y["ad"] for y in yerler if y["hastane"]}
+    yol_map = {y["id"]: y for y in yollar}
+    sonuc = {"normal": normal, "secenekler": [], "oneri": None}
+    if not normal["hedef"]:
+        sonuc["gerekce"] = "Bu saatte araç için geçilebilir hastane rotası yok."
+        return sonuc
+
+    def oran(tablo, kod):
+        n = tablo.get(kod)
+        return n if type(n) in (int, float) and 0 <= n <= 100 else None
+
+    # Eksik ölçümleri sıfır trafik veya boş hastane olarak yorumlama.
+    def degerlendir(rota):
+        hedef = rota["hedef"]
+        hat = [yol_map[k] for k in rota["yollar"]]
+        oranlar = [oran(trafik, y["id"]) for y in hat]
+        yuk = oran(doluluk, hedef)
+        ortalama = puan = None
+        if None not in oranlar:
+            km = sum(y["uzunluk_km"] for y in hat)
+            ortalama = sum(y["uzunluk_km"] * n for y, n in zip(hat, oranlar)) / km if km else 0
+            if yuk is not None:
+                puan = round(rota["maliyet"] * (1 + ortalama / 100) + yuk / 5, 2)
+            ortalama = round(ortalama, 1)
+        return {**rota, "hastane": hastaneler[hedef], "doluluk": yuk,
+                "trafik": ortalama, "puan": puan,
+                "riskli_yollar": [y["id"] for y in hat if y["durum"] == "riskli"]}
+
+    temel = degerlendir(normal)
+    sonuc["normal"] = temel
+    for kod in hastaneler:
+        if kod == normal["hedef"]:
+            continue
+        hedefler = [{**y, "hastane": y["id"] == kod} for y in yerler]
+        rota = en_yakin_hastane(kaynak, hedefler, yollar, arac)
+        if rota["hedef"]:
+            sonuc["secenekler"].append(degerlendir(rota))
+
+    sonuc["secenekler"].sort(key=lambda r: (r["puan"] if r["puan"] is not None else inf, r["hedef"]))
+    for aday in sonuc["secenekler"]:
+        if temel["puan"] is None or aday["puan"] is None or aday["puan"] >= temel["puan"]:
+            continue
+        if len(aday["riskli_yollar"]) > len(temel["riskli_yollar"]):
+            continue
+        nedenler = []
+        if len(aday["riskli_yollar"]) < len(temel["riskli_yollar"]):
+            nedenler.append("daha az riskli yol")
+        if aday["trafik"] < temel["trafik"]:
+            nedenler.append("daha düşük trafik")
+        if aday["doluluk"] < temel["doluluk"]:
+            nedenler.append("daha düşük hastane doluluğu")
+        sonuc["oneri"] = aday
+        sonuc["gerekce"] = f"{aday['hastane']} için " + " ve ".join(nedenler) + "."
+        break
+    if not sonuc["oneri"]:
+        if temel["puan"] is None:
+            sonuc["gerekce"] = "Yoğunluk verisi eksik. Normal rota korunuyor."
+        elif not sonuc["secenekler"]:
+            sonuc["gerekce"] = "Başka bir hastaneye erişim yok."
+        else:
+            sonuc["gerekce"] = "Daha avantajlı bir hastane bulunamadı."
+    return sonuc

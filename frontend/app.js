@@ -73,6 +73,8 @@ async function riskSaatiniDegistir() {
 let rotaNo = 0;
 function rotaTemizle() {
   rotaNo++;
+  alan("hastane-ozet").hidden = true;
+  alan("hastaneler").close();
   state.rotaYolIdleri.clear();
   document.getElementById("rota-sonuc").textContent = "Saat seçip köyden hastaneye rota hesaplayın.";
   haritayiCiz();
@@ -90,6 +92,7 @@ async function rotaBul() {
     return;
   }
 
+  alan("hastane-ozet").hidden = true;
   sonucKutusu.textContent = "Rota hesaplanıyor…";
   const qs = new URLSearchParams({
     baslangic: kaynak,
@@ -97,25 +100,63 @@ async function rotaBul() {
     saat: state.saat,
   });
   try {
-    const sonuc = await apiGet(`/api/rota?${qs.toString()}`);
+    const veri = await apiGet(`/api/hastane-onerisi?${qs}`);
     if (istek !== rotaNo) return;
-    state.rotaYolIdleri = new Set(sonuc.yollar);
-    if (sonuc.durum === "ULASILAMAZ") {
+    if (!veri.normal.hedef) {
+      rotaTemizle();
       sonucKutusu.textContent = `${kaynak} için ${state.saat}:00 saatinde hastaneye ulaşılabilir rota yok.`;
-    } else {
-      const hedef = state.haritaYerlesimSozluk[sonuc.hedef]?.ad || sonuc.hedef;
-      sonucKutusu.textContent = `${kaynak} → ${hedef} · maliyet ${sonuc.maliyet} · ${sonuc.yollar.join(" → ")}`;
+      return;
     }
-    haritayiCiz();
-    if (sonuc.yollar.length) {
-      sinirlaraGit(sonuc.yerlesimler.map(id => state.haritaYerlesimSozluk[id])
-        .filter(Boolean).map(y => [y.lon, y.lat]));
-    }
+    hastaneleriGoster(veri);
   } catch (err) {
     if (istek !== rotaNo) return;
     rotaTemizle();
     sonucKutusu.textContent = "Rota alınamadı. Bağlantıyı kontrol edin.";
     hataBildir(err);
+  }
+}
+
+function hastaneleriGoster(veri) {
+  const yuzde = n => n == null ? "bilinmiyor" : "%" + n;
+  const yuk = r => `Doluluk ${yuzde(r.doluluk)} · Trafik ${yuzde(r.trafik)}`;
+  const ozet = alan("hastane-ozet");
+  const dialog = alan("hastaneler");
+  const liste = alan("hastane-liste");
+  liste.replaceChildren();
+  function rotayiSec(r) {
+    state.rotaYolIdleri = new Set(r.yollar);
+    alan("rota-sonuc").textContent = `${r.kaynak} → ${r.hastane} · maliyet ${r.maliyet} · ${r.yollar.join(" → ")}`;
+    alan("yuk-ozet").textContent = yuk(r);
+    alan("oneri-ozet").textContent = (veri.oneri ? `Öneri: ${veri.oneri.hastane}. ` : "") +
+      veri.gerekce + (veri.hava_verisi === "güncel" ? "" : " Son bilinen hava verisi kullanıldı.");
+    const secildi = dialog.open;
+    dialog.close();
+    if (secildi && window.innerWidth < 760) document.querySelector(".harita-senaryo-kontrol").open = false;
+    haritayiCiz();
+    sinirlaraGit(r.yerlesimler.map(id => state.haritaYerlesimSozluk[id]).filter(Boolean).map(y => [y.lon, y.lat]));
+  }
+  for (const r of [veri.normal, ...veri.secenekler]) {
+    const kart = document.createElement("article");
+    const etiket = r === veri.normal ? "En düşük yol maliyeti" : r.hedef === veri.oneri?.hedef ? "Önerilen alternatif" : "Alternatif";
+    kart.classList.toggle("onerilen", r.hedef === veri.oneri?.hedef);
+    const ad = document.createElement("strong");
+    ad.textContent = `${r.hastane} · ${etiket}`;
+    const durum = document.createElement("div");
+    durum.textContent = `${yuk(r)} · Puan ${r.puan ?? "—"}`;
+    const yol = document.createElement("div");
+    yol.textContent = `${r.yollar.join(" → ")} · ${r.maliyet} birim · Riskli: ${r.riskli_yollar.join(", ") || "yok"}`;
+    const sec = document.createElement("button");
+    sec.textContent = "Haritada göster";
+    sec.onclick = () => rotayiSec(r);
+    kart.append(ad, durum, yol, sec);
+    liste.append(kart);
+  }
+  alan("secenekler").onclick = () => dialog.showModal();
+  ozet.hidden = false;
+  rotayiSec(veri.normal);
+  const panel = ozet.closest("details");
+  if (panel.open && ozet.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) {
+    panel.scrollTop += ozet.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 12;
   }
 }
 
@@ -223,7 +264,9 @@ function sinirlaraGit(coords) {
 // --- 3D Uydu Haritasi (MapLibre GL JS + Esri Uydu + AWS Terrarium 3D Arazi) ---
 function yolGeoJsonOlustur() {
   const features = [];
-  for (const yol of state.yollar) {
+  const gorunen = new Set(state.yollar.map(y => y.id));
+  for (const yol of state.riskler) {
+    if (!gorunen.has(yol.id) && !state.rotaYolIdleri.has(yol.id)) continue;
     const b = state.haritaYerlesimSozluk[yol.baslangic];
     const s = state.haritaYerlesimSozluk[yol.bitis];
     if (!b || !s) continue;
@@ -842,44 +885,35 @@ document.getElementById("filtre-ilce").addEventListener("change", () => yerlesim
 document.getElementById("risk-saat").addEventListener("change", riskSaatiniDegistir);
 document.getElementById("btn-rota-bul").addEventListener("click", rotaBul);
 
-document.getElementById("btn-kapatma-uygula").addEventListener("click", async () => {
-  try {
-    const data = await operatorIstegi("/api/kapatma-uygula", { method: "POST" });
-    toastGoster(`${data.guncellenenler.length} yol kapatıldı (${data.kaynak}).`);
-    await tumVeriyiTazele();
-  } catch (err) {
-    toastGoster(err.message, true);
-  }
-});
-
-document.getElementById("btn-durum-sifirla").addEventListener("click", async () => {
-  try {
-    const data = await operatorIstegi("/api/yollar/sifirla", { method: "POST" });
-    toastGoster(
-      data.sifirlanan_sayisi
-        ? `${data.sifirlanan_sayisi} yol başlangıç durumuna sıfırlandı.`
-        : "Tüm yollar zaten başlangıç durumunda."
-    );
-    await tumVeriyiTazele();
-  } catch (err) {
-    toastGoster(err.message, true);
-  }
-});
-
-document.getElementById("btn-ice-aktar").addEventListener("click", async () => {
-  try {
-    const data = await operatorIstegi("/api/ice-aktar", { method: "POST" });
-    if (data.imported) {
-      toastGoster(`İçe aktarıldı: ${data.yerlesim_sayisi} yerleşim, ${data.yol_sayisi} yol.`);
-    } else {
-      toastGoster(data.reason || "Veriler yenilendi.");
+// Toplu işlemlerin sonucunu üst menüde görünür tut.
+function ustIslem(id, url, mesaj) {
+  alan(id).onclick = async () => {
+    const sonuc = alan("islem-sonucu");
+    const tuslar = document.querySelectorAll(".ust-aksiyon button");
+    tuslar.forEach(t => t.disabled = true);
+    sonuc.hidden = false;
+    sonuc.textContent = "İşlem sürüyor…";
+    let tamamlandi = false;
+    try {
+      const veri = await operatorIstegi(url, {method:"POST"});
+      if (veri.hatalar?.length) throw new Error(veri.reason);
+      tamamlandi = true;
+      await tumVeriyiTazele();
+      sonuc.textContent = mesaj(veri);
+      toastGoster(sonuc.textContent);
+    } catch (err) {
+      sonuc.textContent = (tamamlandi ? "İşlem yapıldı, görünüm yenilenemedi. " : "") + err.message;
+      hataBildir(err);
+    } finally {
+      tuslar.forEach(t => t.disabled = false);
     }
-    state.haritaOdaklandi = false;
-    await tumVeriyiTazele();
-  } catch (err) {
-    toastGoster(err.message, true);
-  }
-});
+  };
+}
+ustIslem("btn-kapatma-uygula", "/api/kapatma-uygula", v => `S1 uygulandı · ${v.guncellenenler.map(y => y.id).join(", ")} kapalı.`);
+ustIslem("btn-durum-sifirla", "/api/yollar/sifirla", v =>
+  `${v.sifirlanan_sayisi} yolun manuel durumu sıfırlandı. Hava kaynaklı kısıtlamalar geçerli.`);
+ustIslem("btn-ice-aktar", "/api/ice-aktar", v =>
+  `Veriler yenilendi · ${v.yerlesim_sayisi} yerleşim, ${v.yol_sayisi} yol. Manuel kayıtlar korundu.`);
 
 window.yerlesimSec = yerlesimSec;
 window.yolSec = yolSec;
@@ -890,11 +924,14 @@ window.tekYolSifirla = tekYolSifirla;
 document.getElementById("btn-2d").addEventListener("click", () => gorunumDegistir("2d"));
 document.getElementById("btn-3d").addEventListener("click", () => gorunumDegistir("3d"));
 document.getElementById("btn-odakla").addEventListener("click", () => haritaOdakla(yolFiltresiAktifMi()));
-try {
-  haritaKur();
-} catch (err) {
-  console.error(err);
-  document.getElementById("harita").textContent = "Harita açılamadı. WebGL ve internet bağlantısını kontrol edin.";
-}
-
-tumVeriyiTazele().catch((err) => toastGoster(err.message, true));
+// Harita CDN'i yavaş olsa da işlem düğmeleri kullanılabilir kalsın.
+const haritaKitapligi = document.createElement("script");
+haritaKitapligi.src = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
+haritaKitapligi.onerror = () => {
+  alan("harita").textContent = "Harita açılamadı. WebGL ve internet bağlantısını kontrol edin.";
+};
+haritaKitapligi.onload = () => {
+  try { haritaKur(); } catch { haritaKitapligi.onerror(); }
+};
+document.head.append(haritaKitapligi);
+tumVeriyiTazele().catch(hataBildir);

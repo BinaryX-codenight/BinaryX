@@ -323,3 +323,37 @@ def test_eksik_veritabani_klasoru(tmp_path):
     db = tmp_path / "eksik" / "veritabani" / "kis_kalkani.db"
     init_db(db)
     assert db.is_file()
+
+
+def test_yogunluk_onerisi_ve_kapanma(tmp_path):
+    client = TestClient(create_app(tmp_path / "hastane.db"))
+    url = "/api/hastane-onerisi?baslangic=K15&arac=4x4&saat="
+    once = client.get("/rota?baslangic=K15&arac=4x4&saat=7").json()
+    veri = client.get(url + "7").json()
+    assert veri["normal"]["yollar"] == once["yollar"] == ["Y29", "Y28"]
+    assert veri["normal"]["trafik"] == 84.6
+    assert veri["normal"]["doluluk"] == 94
+    assert veri["oneri"]["hedef"] == "M"
+    assert veri["oneri"]["yollar"] == ["Y30", "Y13"]
+    assert veri["oneri"]["puan"] < veri["normal"]["puan"]
+    assert client.get(url + "12").json()["oneri"] is None
+    assert client.get(url + "5").json()["normal"]["durum"] == "ULASILAMAZ"
+    assert client.get(url + "24").status_code == 400
+    assert client.get(url.replace("K15", "K99") + "7").status_code == 404
+    assert client.get(url.replace("4x4", "yanlis") + "7").status_code == 400
+    assert client.get(url.replace("4x4", "standart") + "7").json()["oneri"] is None
+    assert client.patch("/api/yollar/Y30/durum", json=dict(
+        kim="Test", gerekce="Tipi", yeni_durum="kapali")).status_code == 200
+    son = client.get(url + "7").json()
+    assert son["oneri"] is None
+    assert all("Y30" not in r["yollar"] for r in son["secenekler"])
+
+
+def test_eksik_yogunluk_normal_rotayi_korur(tmp_path, monkeypatch):
+    client = TestClient(create_app(tmp_path / "eksik.db"))
+    monkeypatch.setattr("backend.main.DATA_DIR", tmp_path)
+    for icerik in ["{", "{}", '{"hastaneler":{"GUR":-20},"yollar":{"Y29":110}}']:
+        (tmp_path / "yogunluk.json").write_text(icerik, encoding="utf-8")
+        veri = client.get("/api/hastane-onerisi?baslangic=K15&saat=7").json()
+        assert veri["normal"]["hedef"] == "GUR"
+        assert veri["normal"]["puan"] is None and veri["oneri"] is None
