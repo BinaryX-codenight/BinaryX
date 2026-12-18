@@ -5,31 +5,35 @@ Bitlis ilindeki ilçe merkezleri (hastaneler) ile köyler arasındaki yolların 
 ## Klasör Yapısı
 
 ```text
-├── compose.yaml
-├── cekirdek/Dockerfile
-├── ajan/Dockerfile
+├── compose.yaml            # Çekirdek (core, 8000) ve ajan (agent, 8001) servisleri
+├── cekirdek/Dockerfile     # Çekirdek servis imajı
+├── ajan/Dockerfile         # Ajan servis imajı
+├── .github/workflows/tests.yml  # CI: pytest + Docker Compose sağlık ve ambulans sorgusu
 ├── backend/
-│   ├── agent.py       # Türkçe soru çözümleme ve çekirdek çağrıları
-│   ├── service.py     # Servis anahtarı doğrulaması
-│   ├── import_validation.py  # Kayıt ve bağlantı doğrulaması
-│   ├── db.py          # SQLite tablo kurulumu ve JSON içe aktarım (seed)
-│   ├── models.py      # Pydantic veri modelleri ve geçerli enum sabitleri
-│   ├── risk.py        # Saatlik hava verisinden yol risk skoru
-│   ├── rota.py        # Araç türüne göre en yakın hastane rotası
-│   └── main.py        # FastAPI uygulaması ve REST API endpoint'leri
+│   ├── main.py             # FastAPI uygulaması, REST ve /internal uçları
+│   ├── agent.py            # Karar ajanı: Türkçe soru çözümleme (POST /sor) ve çekirdek çağrıları
+│   ├── service.py          # X-Service-Key ve isteğe bağlı X-Operator-Key doğrulaması
+│   ├── import_validation.py  # İçe aktarılan kayıt ve bağlantı doğrulaması (kirli veri)
+│   ├── db.py               # SQLite tablo kurulumu ve JSON içe aktarım (seed)
+│   ├── models.py           # Pydantic veri modelleri ve geçerli enum sabitleri
+│   ├── risk.py             # Saatlik hava verisinden yol risk skoru (S4 kuralları dahil)
+│   └── rota.py             # En yakın hastane rotası, çıkış planı, küreme önceliği, izole köyler
 ├── frontend/
-│   ├── index.html     # Ana arayüz iskeleti
-│   ├── style.css      # Koyu kış teması stilleri
-│   └── app.js         # MapLibre GL JS ile 2D harita ve 3D uydu görünümü, filtreler ve durum güncelleme
+│   ├── index.html          # Ana arayüz iskeleti
+│   ├── style.css           # Koyu kış teması stilleri
+│   ├── app.js              # MapLibre GL JS ile 2D harita ve 3D uydu görünümü, filtreler, durum güncelleme, rota
+│   └── operasyon.js        # Arama, ağ hataları, çıkış planı, küreme önceliği ve JSON raporları
 ├── data/
 │   ├── yerlesimler.json
 │   ├── yollar.json
-│   └── hava.json
+│   ├── hava.json
+│   └── S1_kapatma_listesi.json  # S1 fırtına uyarısı kapatma listesi
 ├── tests/
-│   ├── test_agent.py
-│   ├── test_api.py    # Temel API testleri
-│   ├── test_risk_route.py
+│   ├── test_agent.py       # Ajan ve hava verisi kesintisi testleri
+│   ├── test_api.py         # API testleri
+│   ├── test_risk_route.py  # Risk ve rota birim testleri
 │   └── ornek_testler.json
+├── YOL_PLANI.md            # Gece öncesi ilk plan (güncel değil)
 └── requirements.txt
 ```
 
@@ -76,7 +80,7 @@ Uygulama açılışta `kis_kalkani.db` SQLite veritabanını oluşturur ve verit
 ## Ekstra geliştirmeler (modüller dışı)
 
 - **Kalıcı veritabanı.** `backend/db.py` içindeki `get_connection`, `DB_PATH` klasörünü gerektiğinde oluşturur ve Compose yol durumlarını `core-db` biriminde saklar.
-- **Operatör koruması.** `backend/service.py` içindeki `operator_dogrula`, `OPERATOR_KEY` tanımlandığında yalnızca yazma isteklerinde `X-Operator-Key` başlığını doğrular.
+- **Operatör koruması.** `backend/service.py` içindeki `operator_dogrula`, `OPERATOR_KEY` boş olmayan bir değere ayarlandığında yalnızca yazma isteklerinde `X-Operator-Key` başlığını doğrular.
 - **Saatlik çıkış planı.** `backend/rota.py` içindeki `cikis_plani`, `GET /api/cikis-plani?baslangic=K08&arac=4x4` üzerinden 24 saati karşılaştırır ve en erken erişim ile en düşük maliyetli çıkışı gösterir.
 
 ### Plan ve küreme örnekleri
@@ -152,7 +156,7 @@ aynı saat için bellekteki son geçerli veriyi kullanır ve cevapta bunu belirt
 Yeniden başlatma belleği temizler. Geçerli veri hiç yoksa HTTP 503 döner.
 Yol durumları `core-db` volume’unda kalıcıdır. Sıfırlamak için `docker compose down -v` çalıştırılır. **Bu komut kayıtlı veritabanını ve geçmişi siler.** Önceki `database` birimindeki veriler otomatik taşınmaz.
 
-İsteğe bağlı yazma koruması için `OPERATOR_KEY` değerini çalıştırma ortamında veya Compose için kökteki `.env` dosyasında tanımlayın. Korumayı kapatmak için değişkeni tamamen kaldırın. Tarayıcı yalnızca doğrulanan anahtarı `localStorage` içinde saklar. Paylaşılan cihazlarda işlem sonunda `localStorage.removeItem("operatorKey")` ile temizleyin.
+İsteğe bağlı yazma koruması için `OPERATOR_KEY` değerini çalıştırma ortamında veya Compose için kökteki `.env` dosyasında tanımlayın. Değişken tanımsız veya boşsa yazma işlemleri anahtar gerektirmez. Tarayıcı yalnızca doğrulanan anahtarı `localStorage` içinde saklar. Paylaşılan cihazlarda işlem sonunda `localStorage.removeItem("operatorKey")` ile temizleyin.
 
 Yerel Python kurulumu ayrı bir SQLite dosyası kullanır. Test komutu `python -m pytest -q`.
 

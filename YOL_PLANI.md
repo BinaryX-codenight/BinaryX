@@ -2,6 +2,8 @@
 
 > **Son Teslim:** 07:30 · **Hedef:** Modüllerden tam puan (35/35), sürpriz görevlere anında odaklanarak maksimum puan (45), kâğıt kontrollerinde tüm ekibin kodu hakimiyetle anlatması (20).
 
+> **Not:** Bu dosya gece başlamadan önce yazılmış ilk plandır ve güncel değildir (ör. harita Leaflet değil MapLibre GL JS ile çizilir, Modül 2–3 tahmin değil uygulanmıştır). Güncel mimari, uç noktalar ve dosya/fonksiyon adları için `README.md` dosyasına bakın.
+
 ---
 
 ## 1. Puan Stratejisi ve Altın Kurallar
