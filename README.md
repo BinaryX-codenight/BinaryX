@@ -117,6 +117,9 @@ GitHub Actions, her push ve pull request'te bu testleri otomatik çalıştırır
 
 Bonus özellikleri içeren sürümde `python -m pytest -v` ile **43/43 test** yerel ortamda geçti. [Güncel pytest ve Docker Compose sonuçlarını GitHub Actions üzerinde inceleyin](https://github.com/BinaryX-codenight/BinaryX/actions/workflows/tests.yml?query=branch%3Amain).
 
+Ekran Görüntüsü Örneği:
+<img width="1681" height="642" alt="image" src="https://github.com/user-attachments/assets/3424ee80-9f0c-4c00-b2bc-ced422e0466d" />
+
 #### Önceki sürümün doğrulama kaydı
 
 [`db3e684` sürümünün GitHub Actions sonuçlarını görüntüle](https://github.com/BinaryX-codenight/BinaryX/actions/runs/50216803553)
